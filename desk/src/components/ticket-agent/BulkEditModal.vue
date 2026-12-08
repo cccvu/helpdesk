@@ -36,9 +36,27 @@
 import { globalStore } from "@/stores/globalStore";
 import { getMeta } from "@/stores/meta";
 import { __ } from "@/translation";
-import { getFieldComponent } from "@framework/ui/fields";
+import CheckField from "@framework/ui/components/Fields/CheckField.vue";
+import DateField from "@framework/ui/components/Fields/DateField.vue";
+import DatetimeField from "@framework/ui/components/Fields/DatetimeField.vue";
+import DurationField from "@framework/ui/components/Fields/DurationField.vue";
+import DynamicLinkField from "@framework/ui/components/Fields/DynamicLinkField.vue";
+import LinkField from "@framework/ui/components/Fields/LinkField.vue";
+import NumberField from "@framework/ui/components/Fields/NumberField.vue";
+import RatingField from "@framework/ui/components/Fields/RatingField.vue";
+import SelectField from "@framework/ui/components/Fields/SelectField.vue";
+import TextareaField from "@framework/ui/components/Fields/TextareaField.vue";
+import TextField from "@framework/ui/components/Fields/TextField.vue";
+import TimeField from "@framework/ui/components/Fields/TimeField.vue";
 import { Button, call, Combobox, Dialog, toast } from "frappe-ui";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+  type Component,
+} from "vue";
 
 const BULK_UPDATE_METHOD =
   "frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs";
@@ -60,6 +78,32 @@ const NO_VALUE_TYPES = new Set([
   "Table MultiSelect",
   "Read Only",
 ]);
+
+// The value inputs of @framework/ui's field registry, imported one by one:
+// the registry (@framework/ui/fields) also loads its code editor, which needs
+// a newer frappe-ui than this app pins. Other fieldtypes get a text input.
+const FIELD_COMPONENTS: Record<string, Component> = {
+  Link: LinkField,
+  "Dynamic Link": DynamicLinkField,
+  Select: SelectField,
+  Check: CheckField,
+  Date: DateField,
+  Datetime: DatetimeField,
+  Time: TimeField,
+  Duration: DurationField,
+  Rating: RatingField,
+  Int: NumberField,
+  Float: NumberField,
+  Currency: NumberField,
+  Percent: NumberField,
+  "Small Text": TextareaField,
+  Text: TextareaField,
+  "Long Text": TextareaField,
+};
+
+function getFieldComponent(fieldtype: string): Component {
+  return FIELD_COMPONENTS[fieldtype] ?? TextField;
+}
 
 const open = defineModel<boolean>();
 

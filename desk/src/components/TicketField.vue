@@ -27,7 +27,9 @@ import FieldLabel from "@/components/FieldLabel.vue";
 import TicketPriority from "@/components/TicketPriority.vue";
 import { APIOptions, Field, FieldValue } from "@/types";
 import { optionsMethod, parseApiOptions } from "@/utils";
-import { Link } from "@framework/ui";
+// Deep import: the package root also loads its field registry, whose code
+// editor needs a newer frappe-ui than this app pins.
+import { Link } from "@framework/ui/components/Link/index.ts";
 import {
   Combobox,
   createResource,
