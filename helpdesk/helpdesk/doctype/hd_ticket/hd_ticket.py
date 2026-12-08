@@ -823,8 +823,12 @@ class HDTicket(Document):
 
         # Each reply needs its own id so the next reply can point at it. Saved after
         # the send below, not here.
-        should_send_email = not skip_email_workflow and frappe.db.get_single_value(
-            "HD Settings", "enable_reply_email_via_agent"
+        # A reply with no recipient (merge_ticket's notice) is stored, not mailed: since
+        # v15.128 frappe.sendmail refuses a Communication without one.
+        should_send_email = (
+            not skip_email_workflow
+            and bool(recipients or cc or bcc)
+            and frappe.db.get_single_value("HD Settings", "enable_reply_email_via_agent")
         )
         message_id = None
         if should_send_email:

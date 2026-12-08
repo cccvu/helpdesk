@@ -854,6 +854,17 @@ class TestHDTicket(FrappeTestCase):
         self.assertEqual(ticket1.status, "Closed")
         self.assertTrue(ticket1.is_merged)
         self.assertEqual(ticket1.merged_with, ticket2.name)
+        # The merge notice has no recipient: it is stored, never queued as mail
+        # (frappe.sendmail refuses a Communication without one).
+        notices = frappe.get_all(
+            "Communication",
+            filters={"reference_doctype": "HD Ticket", "reference_name": ticket1.name},
+            pluck="name",
+        )
+        self.assertTrue(notices)
+        self.assertFalse(
+            frappe.get_all("Email Queue", filters={"communication": ["in", notices]})
+        )
 
         ticket2.reload()
         comments = frappe.get_all(

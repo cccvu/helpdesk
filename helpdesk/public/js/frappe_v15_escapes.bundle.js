@@ -33,11 +33,9 @@
  *   `data-filter` value. Unescaped on v15; restructured on develop.
  * - get_dropdown_html (ListGroupBy.prototype): group-by sidebar values.
  *   Unescaped upstream.
- * - avatar_group (frappe): the "+N" title listing extra users' full names.
- *   Unescaped upstream.
  * - get_attachment_row (CommunicationComposer.prototype): the email
- *   composer's attachment list (file name in title and text, URL in href).
- *   Unescaped upstream.
+ *   composer's attachment list, the File's name in data-file-name. The file
+ *   name and URL are escaped upstream since v15.127.0; the name is not.
  * - render_grid_view and get_left_html (FileView.prototype): the File
  *   manager's grid (file URL in src, file name in alt) and list (a folder's
  *   name in the checkbox's data-name). Unescaped upstream.
@@ -112,7 +110,6 @@
       "Tag",
       "get_column_html",
       "get_dropdown_html",
-      "avatar_group",
       "get_attachment_row",
       "render_grid_view",
       "get_left_html",
@@ -363,76 +360,6 @@
       }
   );
 
-  // Frappe v15.121.2, public/js/frappe/utils/common.js, avatar_group.
-  // Change: the extra users' joined full names are escaped in the title.
-  install(
-    "avatar_group",
-    () => frappe,
-    "avatar_group",
-    () =>
-      function (users, limit = 4, options = {}) {
-        let avatar_action_html = "";
-        const display_users = users.slice(0, limit);
-        const extra_users = users.slice(limit);
-        const css_class = options.css_class || "";
-
-        let html = display_users
-          .map((user) =>
-            frappe.avatar(
-              user,
-              "avatar-small " + css_class,
-              null,
-              null,
-              false,
-              options.filterable
-            )
-          )
-          .join("");
-        if (extra_users.length === 1) {
-          html += frappe.avatar(
-            extra_users[0],
-            "avatar-small " + css_class,
-            null,
-            null,
-            false,
-            options.filterable
-          );
-        } else if (extra_users.length > 1) {
-          html = `
-			${html}
-			<span class="avatar avatar-small ${css_class}">
-				<div class="avatar-frame standard-image avatar-extra-count"
-					title="${frappe.utils.escape_html(
-            extra_users.map((u) => frappe.user_info(u).fullname).join(", ")
-          )}">
-					+${extra_users.length}
-				</div>
-			</span>
-		`;
-        }
-
-        if (options.action_icon) {
-          avatar_action_html = `
-			<span class="avatar avatar-small">
-				<div class="avatar-frame avatar-action">
-					${frappe.utils.icon(options.action_icon, "sm")}
-				</div>
-			</span>
-		`;
-        }
-
-        const $avatar_group = $(`<div class="avatar-group ${
-          options.align || "right"
-        } ${options.overlap != false ? "overlap" : ""}">
-			${html}
-			${avatar_action_html}
-		</div>`);
-
-        $avatar_group.find(".avatar-action").on("click", options.action);
-        return $avatar_group;
-      }
-  );
-
   // frappe.render_template (Frappe v15.121.2, public/js/frappe/microtemplate.js)
   // interpolates `{{ }}` without escaping. For the three templates below,
   // escape a shallow copy of the values they write into HTML; the caller's
@@ -485,11 +412,12 @@
     },
   };
 
-  // Frappe v15.121.2, public/js/frappe/views/communication.js,
+  // Frappe v15.128.0, public/js/frappe/views/communication.js,
   // get_attachment_row. A wrapper: the row gets a shallow copy of the
-  // attachment with its name, file_name and file_url escaped, which the
-  // original writes into data-file-name, title, the text and href. The
-  // composer reads them back with .attr(), which decodes.
+  // attachment with its name escaped, which the original writes into
+  // data-file-name; the composer reads it back with .attr(), which decodes.
+  // The original escapes file_name and file_url itself (since v15.127.0), so
+  // they pass through raw.
   install(
     "get_attachment_row",
     () => frappe.views.CommunicationComposer.prototype,
@@ -498,13 +426,13 @@
       function (attachment) {
         const args = Array.prototype.slice.call(arguments);
         if (attachment && typeof attachment === "object") {
-          args[0] = escape_keys(attachment, ["name", "file_name", "file_url"]);
+          args[0] = escape_keys(attachment, ["name"]);
         }
         return original.apply(this, args);
       }
   );
 
-  // Frappe v15.121.2, public/js/frappe/views/file/file_view.js,
+  // Frappe v15.128.0, public/js/frappe/views/file/file_view.js,
   // render_grid_view. Change: the image's file_url and file_name are escaped
   // in src and alt (d._title is already escaped by prepare_datum, d.name
   // by escape()).
@@ -552,6 +480,7 @@
 				${html}
 			</div>`
         );
+        this.set_rows_as_checked();
       }
   );
 

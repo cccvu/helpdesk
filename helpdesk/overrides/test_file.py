@@ -70,6 +70,8 @@ class TestFileAccess(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("File", mine.name, "owner"), OTHER)
 
     def test_reattachment_needs_write_on_the_file_and_the_new_document(self):
+        """Frappe's own checks since v15.128 (File.validate_attachment_change
+        and validate_attachment_references), which replaced the fork's guard."""
         ticket = make_ticket()
         victim = make_private_file(OWNER)
         mine = make_private_file(OTHER)
@@ -159,6 +161,118 @@ class TestFileAccess(FrappeTestCase):
                 )
                 with self.assertRaises(frappe.ValidationError):
                     file.insert(ignore_permissions=True)
+
+    def test_site_url_cannot_alias_a_private_file(self):
+        """A file_url on this site's URL is read from disk by its path, so it
+        gets the same checks as that path (frappe/frappe 90fa8d88ef1)."""
+        victim = make_private_file(OWNER)
+        name = victim.file_url.rsplit("/", 1)[1]
+        victim_path = os.path.realpath(victim.get_full_path())
+        own = make_private_file(OTHER)
+        site = frappe.utils.get_url()
+        scheme, rest = site.split("://", 1)
+        host, _, port = rest.partition(":")
+        other_scheme = "https" if scheme == "http" else "http"
+        variants = (
+            # upstream's test_site_url_and_update_cannot_bypass_private_file_access
+            f"{site}/private/files/{name}",
+            f"{site}/private/files/./{name}",
+            f"/private/files/./{name}",
+            f"/private/files/%2e/{name}",
+            # and more ways to spell the same path
+            f"{site}//private/files/{name}",
+            f"{site}/private/files//{name}",
+            f"{site}/private/files/x/%2e%2e/{name}",
+            f"{site}/private/files/%2e/{name}",
+            f"{site}/private/files/{name}?",
+            f"{site}/private/files/{name}#",
+            # not this site's URL as get_url() spells it: stays remote, never read from disk
+            f"{other_scheme}://{rest}/private/files/{name}",
+            f"{scheme}://{host.upper()}{':' + port if port else ''}/private/files/{name}",
+            f"{site}.example.com/private/files/{name}",
+        )
+        frappe.set_user(OTHER)
+        # control: the caller may create Files, so each refusal below is the check's
+        frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_name": "control.txt",
+                "content": b"control",
+                "is_private": 1,
+            }
+        ).insert()
+        for url in variants:
+            with self.subTest(url, path="insert"):
+                file = frappe.get_doc(
+                    {
+                        "doctype": "File",
+                        "file_url": url,
+                        "file_name": name,
+                        "is_private": 1,
+                    }
+                )
+                try:
+                    file.insert()
+                except (frappe.PermissionError, frappe.ValidationError):
+                    pass
+                else:
+                    self.assertTrue(
+                        file.is_remote_file, f"{file.file_url} was read from disk"
+                    )
+                    self.assertNotEqual(
+                        os.path.realpath(file.get_full_path()), victim_path
+                    )
+                    self.assertFalse(
+                        frappe.has_permission("File", "read", doc=victim, user=OTHER)
+                    )
+            with self.subTest(url, path="update"):
+                doc = frappe.get_doc("File", own.name)
+                doc.file_url = url
+                with self.assertRaises(frappe.PermissionError):
+                    doc.save()
+
+        # the exact URL is refused by the access check itself, as upstream does
+        file = frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_url": f"{site}/private/files/{name}",
+                "file_name": name,
+                "is_private": 1,
+            }
+        )
+        with self.assertRaises(frappe.PermissionError):
+            file.insert()
+
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            frappe.db.get_value("File", own.name, "file_url"), own.file_url
+        )
+        aliases = frappe.get_all(
+            "File",
+            filters={
+                "file_url": ("like", f"%/private/files/%{name}%"),
+                "name": ("!=", victim.name),
+            },
+            pluck="file_url",
+        )
+        self.assertEqual(
+            [url for url in aliases if not url.startswith(("http://", "https://"))], []
+        )
+
+    def test_site_url_of_a_readable_private_file_passes_the_access_check(self):
+        mine = make_private_file(OTHER)
+        frappe.set_user(OTHER)
+        file = frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_url": frappe.utils.get_url() + mine.file_url,
+                "is_private": 1,
+            }
+        )
+        self.assertEqual(file.get_site_url_prefix(), frappe.utils.get_url())
+        file.validate_private_file_access()  # the caller's own file: no error
+        file.file_url = frappe.utils.get_url() + ".example.com" + mine.file_url
+        self.assertEqual(file.get_site_url_prefix(), "")
 
     def test_attach_field_refuses_an_unreadable_private_file(self):
         ticket = make_ticket()
