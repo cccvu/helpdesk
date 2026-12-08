@@ -5,9 +5,9 @@ from urllib.parse import unquote
 
 import frappe
 from frappe import _
-from frappe.core.doctype.file.file import File
+from frappe.core.doctype.file.file import File, has_permission
 from frappe.core.doctype.file.utils import get_file_name
-from frappe.utils import cint, get_files_path
+from frappe.utils import cint, get_files_path, get_url
 
 # tries at a file name no other File's URL matches case-insensitively
 MAX_RENAMES = 5
@@ -45,7 +45,6 @@ class HelpdeskFile(File):
         # so these run first.
         if not self.is_new():
             self.validate_fixed_fields()
-            self.validate_reattachment()
             self.validate_unshared_privacy_change()
             self.validate_privacy_change_keeps_url_unique()
         super().validate()
@@ -65,18 +64,81 @@ class HelpdeskFile(File):
         A URL such as `/private/files/./x` or `/private/files//x` reads the
         same file on disk as `/private/files/x` but doesn't match that File's
         file_url, so a lookup of existing Files by URL misses it. Frappe's
-        `validate_file_path` only refuses `..` segments. Remove when Frappe
-        refuses or normalises non-canonical local file URLs.
+        `validate_file_path` only refuses `..` segments. A URL on this site
+        (`get_url()` followed by a path) is read from disk by its path, so its
+        path is checked the same way. Remove when Frappe refuses or normalises
+        non-canonical local file URLs.
         """
-        if not self.file_url or self.file_url.startswith(("http://", "https://")):
+        if not self.file_url:
             return
-        url = unquote(self.file_url)
+        url = self.file_url[len(self.get_site_url_prefix()) :]
+        if url.startswith(("http://", "https://")):
+            return
+        url = unquote(url)
         if (
             url.startswith("//")
             or posixpath.normpath(url) != url
             or unquote(url) != url
         ):
             frappe.throw(_("The File URL you've entered is incorrect"))
+
+    def get_site_url_prefix(self) -> str:
+        """This site's URL if file_url starts with it followed by a path, else
+        an empty string.
+
+        Frappe reads such a File from disk by the path after the prefix
+        (File.get_full_path, validate_remote_file) but treats it as remote
+        everywhere else. Backport of frappe/frappe 90fa8d88ef1 (v15.130.0);
+        remove with validate_private_file_access below once the pinned Frappe
+        has it.
+        """
+        site_url = get_url()
+        return site_url if (self.file_url or "").startswith(site_url + "/") else ""
+
+    def validate_private_file_access(self):
+        """Frappe's check that the user may read an existing private file named
+        by file_url, matching the URL without this site's prefix.
+
+        Frappe v15 up to v15.129 matches file_url literally, so
+        `<site URL>/private/files/x` names no existing File and passes, while
+        the file is later read from disk as `/private/files/x`. Copy of the
+        check in frappe/frappe 90fa8d88ef1 (v15.130.0); remove it and
+        get_site_url_prefix once the pinned Frappe has that commit.
+        """
+        if not self.file_url:
+            return
+
+        filters = {
+            "file_url": self.file_url[len(self.get_site_url_prefix()) :],
+            "is_private": 1,
+        }
+        if not self.is_new():
+            filters["name"] = ["!=", self.name]
+
+        private_files = frappe.get_all(
+            "File", filters=filters, fields=["name", "owner"]
+        )
+        if not private_files:
+            return
+
+        user = frappe.session.user
+        if user == "Administrator":
+            return
+
+        # a file can be attached to multiple documents; access to any one of them is enough
+        for private_file in private_files:
+            if user == private_file.owner:
+                return
+
+            if has_permission(
+                frappe.get_doc("File", private_file.name), "read", user=user
+            ):
+                return
+
+        frappe.throw(
+            _("You do not have permission to access this file"),
+            frappe.PermissionError,
+        )
 
     def validate_has_source(self):
         """Refuse a new File, other than a folder, with neither a file_url nor
@@ -119,34 +181,6 @@ class HelpdeskFile(File):
                     ),
                     frappe.PermissionError,
                 )
-
-    def validate_reattachment(self):
-        """Moving a File to another document needs write permission on the
-        File as stored and on the new document.
-
-        Frappe checks write on the File after the change is applied, so it
-        reflects the new document only. Upstream develop checks the new
-        document (frappe/frappe 6f23777977, v15 backport PR 43620); remove this
-        once Frappe also checks the stored File.
-        """
-        if (
-            self.flags.ignore_permissions
-            or frappe.flags.in_install
-            or frappe.flags.in_migrate
-        ):
-            return
-        if not (
-            self.has_value_changed("attached_to_doctype")
-            or self.has_value_changed("attached_to_name")
-        ):
-            return
-        before = self.get_doc_before_save()
-        if before:
-            before.check_permission("write")
-        if self.attached_to_doctype and self.attached_to_name:
-            frappe.get_doc(
-                self.attached_to_doctype, self.attached_to_name
-            ).check_permission("write")
 
     def validate_unshared_privacy_change(self):
         """Refuse a privacy change on a File whose stored file shares its URL
