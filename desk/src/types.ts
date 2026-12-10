@@ -815,6 +815,8 @@ declare global {
     favicon: string | null;
     disable_user_pass_login: 0 | 1;
     source_url: string | null;
+    /** Absent when the page was served by a release without sidebar links. */
+    sidebar_links?: { label: string; route: string; icon: string }[];
   }
 }
 

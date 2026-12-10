@@ -33,11 +33,14 @@
               v-for="item in section.items"
               :key="item.key"
               :id="item.id"
-              :label="__(item.label)"
+              :label="item.accessibleLabel || __(item.label)"
               :active="item.isActive"
               :class="item.spacedTop && 'mt-4'"
               @click="item.onClick && item.onClick()"
             >
+              <template v-if="item.accessibleLabel" #default>
+                <span class="truncate text-sm">{{ item.label }}</span>
+              </template>
               <template #prefix>
                 <span
                   class="relative grid size-4 shrink-0 place-items-center text-ink-gray-7"
@@ -57,6 +60,11 @@
                   <component :is="device.modifierIcon" class="h-3 w-3" />
                   <span class="text-sm">K</span>
                 </span>
+                <LucideArrowUpRight
+                  v-else-if="item.opensDesk"
+                  class="me-2 size-3.5 shrink-0 text-ink-gray-5"
+                  aria-hidden="true"
+                />
                 <Badge
                   v-else-if="item.badge"
                   class="me-2"
@@ -133,6 +141,7 @@ import { storeToRefs } from "pinia";
 import { computed, ref, watch } from "vue";
 import type { RouteLocationRaw } from "vue-router";
 import { useRoute, useRouter } from "vue-router";
+import LucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import LucideBell from "~icons/lucide/bell";
 import LucideSearch from "~icons/lucide/search";
 import {
@@ -213,6 +222,24 @@ const navItems = computed(() => {
     }));
 });
 
+// Site-configured links to Desk pages (helpdesk_sidebar_links). The server
+// sends only links the user may read; the route check stops any other target.
+const DESK_ROUTE = /^\/app\/[a-z0-9-]+$/;
+
+const deskLinkItems = computed(() =>
+  (window.sidebar_links || [])
+    .filter((link) => DESK_ROUTE.test(link.route))
+    .map((link, index) => ({
+      label: link.label,
+      // Visible label first, so speech input can still name it (WCAG 2.5.3).
+      accessibleLabel: __("{0}, opens Desk", link.label),
+      icon: getIcon(link.icon),
+      onClick: () => window.location.assign(link.route),
+      opensDesk: true,
+      key: `desk-link-${index}`,
+    }))
+);
+
 const searchItem = computed(() => ({
   label: __("Search"),
   icon: LucideSearch,
@@ -249,7 +276,7 @@ const mainItems = computed(() => {
   const top = props.mobile
     ? [notificationItem.value]
     : [searchItem.value, notificationItem.value];
-  return [...top, ...navItems.value];
+  return [...top, ...navItems.value, ...deskLinkItems.value];
 });
 
 const sections = computed(() => {
