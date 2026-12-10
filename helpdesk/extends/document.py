@@ -26,13 +26,14 @@ DECODED_MARKUP = re.compile(r"[<>]")
 
 # How the desk's Quill splits a class attribute into class names: JavaScript's
 # \s, which includes U+FEFF where Python's str.split() does not. This is a
-# superset of it, so every name Quill sees is checked, and joining the names
-# kept with spaces can't make a new one.
+# superset of it, so every name Quill sees is checked. Joining the names kept
+# with spaces can show Quill a name it didn't split before, but never an
+# unchecked one.
 CLASS_SEPARATOR = re.compile(r"[\s\ufeff]+")
 
 # Class names Quill turns into an embed whatever the element's tag: ql-video
-# into an unsandboxed iframe of the element's src, ql-formula into a formula,
-# which throws without KaTeX and drops the rest of the field from the editor.
+# into an unsandboxed iframe of the element's src, ql-formula (with a
+# data-value) into a formula, which needs KaTeX and throws without it.
 QUILL_EMBED_CLASSES = frozenset({"ql-video", "ql-formula"})
 
 # Fields that hold JSON whose strings the desk can render as HTML: the workspace
