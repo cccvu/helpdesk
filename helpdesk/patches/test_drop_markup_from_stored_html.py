@@ -158,6 +158,49 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
         filters = frappe.db.get_value("List Filter", list_filter.name, "filters")
         self.assertNotIn("onerror", json.loads(filters)[0][1])
 
+    def test_quill_embed_classes_are_dropped(self) -> None:
+        # Classes Quill makes an embed of, and a mention class joined by U+FEFF,
+        # which Python's str.split() missed (issue 309).
+        embeds = (
+            '<p><img class="ql-video" src="https://example.com/v">before'
+            '<span class="ql-formula">x</span>after</p>'
+        )
+        frappe.db.set_value(
+            "HD Ticket", self.ticket.name, "description", embeds, update_modified=False
+        )
+        joined = make_ticket(subject="patch test 2", description="<p>y</p>")
+        frappe.db.set_value(
+            "HD Ticket",
+            joined.name,
+            "description",
+            f'<p><span class="x\ufeffmention">{ENCODED_IMG}</span></p>',
+            update_modified=False,
+        )
+        unrelated = '<p class="ql-align-center">about ql-video and mention</p>'
+        other = make_ticket(subject="patch test 3", description=unrelated)
+        other_modified = frappe.db.get_value("HD Ticket", other.name, "modified")
+        self.run_patch()
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket.name, "description"),
+            '<p><img src="https://example.com/v">before<span>x</span>after</p>',
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket.name, "modified"),
+            self.modified,
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", joined.name, "description"),
+            f'<p><span class="x">{ENCODED_IMG}</span></p>',
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", other.name, "description"), unrelated
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", other.name, "modified"), other_modified
+        )
+        with self.assertNoWrites():
+            self.run_patch()
+
     def test_quotes_the_earlier_sanitizer_rewrote_are_put_back(self) -> None:
         mangled = json.dumps(
             [

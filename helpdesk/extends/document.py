@@ -24,6 +24,18 @@ NON_HTML_FIELDTYPES = {"Attach", "Attach Image", "Barcode", "Code", "JSON"}
 # element's text. sanitize_html stores them there as "&lt;" and "&gt;".
 DECODED_MARKUP = re.compile(r"[<>]")
 
+# How the desk's Quill splits a class attribute into class names: JavaScript's
+# \s, which includes U+FEFF where Python's str.split() does not. This is a
+# superset of it, so every name Quill sees is checked. Joining the names kept
+# with spaces can show Quill a name it didn't split before, but never an
+# unchecked one.
+CLASS_SEPARATOR = re.compile(r"[\s\ufeff]+")
+
+# Class names Quill turns into an embed whatever the element's tag: ql-video
+# into an unsandboxed iframe of the element's src, ql-formula (with a
+# data-value) into a formula, which needs KaTeX and throws without it.
+QUILL_EMBED_CLASSES = frozenset({"ql-video", "ql-formula"})
+
 # Fields that hold JSON whose strings the desk can render as HTML: the workspace
 # editor puts its blocks' text into innerHTML, the list view shows a saved
 # filter's field name in a message as HTML, and the Kanban view shows a board's
@@ -94,14 +106,15 @@ def sanitize_html_fields(doc, method=None):
       has no known HTML sink.
 
     Two additions on top of sanitize_html, for markup it keeps but the desk
-    decodes back into live HTML: data-* values and mention text with markup
-    (drop_markup_data), and JSON fields whose strings are HTML
-    (JSON_HTML_FIELDS).
+    turns back into live HTML: data-* values, mention text with markup and
+    Quill's embed classes (drop_markup_data), and JSON fields whose strings are
+    HTML (JSON_HTML_FIELDS).
 
     Upstream develop closes both v15 gaps (frappe/frappe#41626 and
     has_html_tags); drop this, and the Communication recipient guard beside it,
     once version-15 has them. drop_markup_data can go once Frappe's mention
-    blot writes its values as text, and each JSON_HTML_FIELDS entry once the
+    blot writes its values as text and its Text Editor no longer registers
+    Quill's video and formula formats, and each JSON_HTML_FIELDS entry once the
     desk escapes what it renders from that field (the workspace blocks, the
     list view's filter message, the Kanban view's column and filter messages).
     """
@@ -166,6 +179,12 @@ def drop_markup_data(html):
     "mention" class (it stays as plain text). A real mention, a name, has
     neither.
 
+    Quill also resolves an element by its class names before its tag, so every
+    element loses the QUILL_EMBED_CLASSES names, whatever its content. Class
+    names are split as Quill splits them (CLASS_SEPARATOR), not as Python does,
+    so a name joined by a character only the browser treats as a separator
+    is still found.
+
     The check runs on the tree an HTML5 parser builds, as the browser does:
     character references decoded, and SVG and MathML content parsed as foreign
     content. HTML that needs no change is returned exactly as given. Otherwise
@@ -226,20 +245,51 @@ def _text(element):
     return "".join(parts)
 
 
+def _text_has_markup(fragment):
+    """For every element under fragment, whether its text (as _text joins it)
+    holds decoded markup: one post-order pass, each text scanned once, without
+    recursion. Checking _text per element would rescan nested text, quadratic
+    in the nesting depth."""
+    flags = {}
+    stack = [(node, False) for node in fragment]
+    while stack:
+        node, visited = stack.pop()
+        if not isinstance(node.tag, str):
+            continue
+        if not visited:
+            stack.append((node, True))
+            stack.extend((child, False) for child in node)
+            continue
+        flags[node] = bool(DECODED_MARKUP.search(node.text or "")) or any(
+            flags.get(child, False) or DECODED_MARKUP.search(child.tail or "")
+            for child in node
+        )
+    return flags
+
+
 def _defuse(fragment):
-    """Drop decoded markup in place (see drop_markup_data); True if any."""
+    """Drop decoded markup and Quill embed classes in place (see
+    drop_markup_data); True if any."""
     changed = False
+    text_has_markup = None
     for element in iter_elements(fragment):
         for name, value in list(element.attrib.items()):
             local = name.rsplit("}", 1)[-1]
             if local.startswith("data-") and DECODED_MARKUP.search(value):
                 del element.attrib[name]
                 changed = True
-        classes = (element.get("class") or "").split()
-        if "mention" in classes and DECODED_MARKUP.search(_text(element)):
-            rest = " ".join(name for name in classes if name != "mention")
-            if rest:
-                element.set("class", rest)
+        names = CLASS_SEPARATOR.split(element.get("class") or "")
+        classes = [name for name in names if name]
+        drop = QUILL_EMBED_CLASSES
+        if "mention" in classes:
+            if text_has_markup is None:
+                text_has_markup = _text_has_markup(fragment)
+            if text_has_markup[element]:
+                drop = drop | {"mention"}
+        kept = [name for name in classes if name not in drop]
+        if len(kept) != len(classes):
+            if kept:
+                element.set("class", " ".join(kept))
             else:
                 del element.attrib["class"]
             changed = True
