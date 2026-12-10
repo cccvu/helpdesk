@@ -146,6 +146,82 @@ class TestSanitizeHtmlFields(FrappeTestCase):
         ).insert(ignore_permissions=True)
         self.assertInert(frappe.db.get_value("HD Saved Reply", doc.name, "message"))
 
+    # Quill makes an embed of any element with one of these classes, whatever
+    # its tag, and splits class names on U+FEFF too (issue 309).
+    def test_quill_embed_classes_are_dropped(self) -> None:
+        video = '<img class="ql-video" src="https://example.com/v">'
+        for html, expected in {
+            f"<p>{video}</p>": '<p><img src="https://example.com/v"></p>',
+            '<p><img class="a ql-video b" src="https://example.com/v"></p>': (
+                '<p><img class="a b" src="https://example.com/v"></p>'
+            ),
+            '<div class="ql-video">x</div>': "<div>x</div>",
+            '<p>before<span class="ql-formula">x</span>after</p>': (
+                "<p>before<span>x</span>after</p>"
+            ),
+            '<div class="ql-align-center ql-formula">x</div>': (
+                '<div class="ql-align-center">x</div>'
+            ),
+            '<p><span class="ql-&#118;ideo">x</span></p>': "<p><span>x</span></p>",
+            '<p><span class="x\ufeffql-video">a</span></p>': (
+                '<p><span class="x">a</span></p>'
+            ),
+            '<p><span class="x&#65279;ql-formula y">a</span></p>': (
+                '<p><span class="x y">a</span></p>'
+            ),
+            '<p><span class="x\x1cql-video">a</span></p>': (
+                '<p><span class="x">a</span></p>'
+            ),
+            f'<p><span class="x\ufeffmention">{ENCODED_IMG}</span></p>': (
+                f'<p><span class="x">{ENCODED_IMG}</span></p>'
+            ),
+            f'<p><span class="x&#65279;mention">{ENCODED_IMG}</span></p>': (
+                f'<p><span class="x">{ENCODED_IMG}</span></p>'
+            ),
+        }.items():
+            with self.subTest(html=html):
+                cleaned = drop_markup_data(html)
+                self.assertEqual(cleaned, expected)
+                self.assertIs(drop_markup_data(cleaned), cleaned)
+
+    def test_other_quill_classes_are_kept_exactly(self) -> None:
+        mention = f"<p>{make_mention_html('agent@example.com', 'Ann Lee')} hi</p>"
+        for html in (
+            mention,
+            QUILL_MENTION,
+            '<p class="ql-align-center">a</p><p class="ql-indent-1">b</p>'
+            '<p class="ql-direction-rtl  ql-align-right">c</p>',
+            '<p><span class="ql-videos">ql-video</span></p>',
+        ):
+            with self.subTest(html=html):
+                self.assertIs(drop_markup_data(html), html)
+
+    def test_quill_embed_classes_are_dropped_on_save(self) -> None:
+        html = (
+            '<p><img class="ql-video" src="https://example.com/v">before'
+            '<span class="ql-formula">x</span>after'
+            f'<span class="x\ufeffmention">{ENCODED_IMG}</span></p>'
+        )
+        expected = (
+            '<p><img src="https://example.com/v">before<span>x</span>after'
+            f'<span class="x">{ENCODED_IMG}</span></p>'
+        )
+        ticket = frappe.get_doc(
+            {"doctype": "HD Ticket", "subject": "x", "description": html}
+        )
+        comment = frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "HD Ticket",
+                "content": html,
+            }
+        )
+        for doc, field in ((ticket, "description"), (comment, "content")):
+            with self.subTest(doctype=doc.doctype):
+                sanitize_html_fields(doc)
+                self.assertEqual(doc.get(field), expected)
+
 
 # Values that are markup only once the browser decodes them: in data-* attributes
 # Frappe's mention blot reads (data-value, data-label as Helpdesk's own mentions
