@@ -244,10 +244,33 @@ def _text(element):
     return "".join(parts)
 
 
+def _text_has_markup(fragment):
+    """For every element under fragment, whether its text (as _text joins it)
+    holds decoded markup: one post-order pass, each text scanned once, without
+    recursion. Checking _text per element would rescan nested text, quadratic
+    in the nesting depth."""
+    flags = {}
+    stack = [(node, False) for node in fragment]
+    while stack:
+        node, visited = stack.pop()
+        if not isinstance(node.tag, str):
+            continue
+        if not visited:
+            stack.append((node, True))
+            stack.extend((child, False) for child in node)
+            continue
+        flags[node] = bool(DECODED_MARKUP.search(node.text or "")) or any(
+            flags.get(child, False) or DECODED_MARKUP.search(child.tail or "")
+            for child in node
+        )
+    return flags
+
+
 def _defuse(fragment):
     """Drop decoded markup and Quill embed classes in place (see
     drop_markup_data); True if any."""
     changed = False
+    text_has_markup = None
     for element in iter_elements(fragment):
         for name, value in list(element.attrib.items()):
             local = name.rsplit("}", 1)[-1]
@@ -257,8 +280,11 @@ def _defuse(fragment):
         names = CLASS_SEPARATOR.split(element.get("class") or "")
         classes = [name for name in names if name]
         drop = QUILL_EMBED_CLASSES
-        if "mention" in classes and DECODED_MARKUP.search(_text(element)):
-            drop = drop | {"mention"}
+        if "mention" in classes:
+            if text_has_markup is None:
+                text_has_markup = _text_has_markup(fragment)
+            if text_has_markup[element]:
+                drop = drop | {"mention"}
         kept = [name for name in classes if name not in drop]
         if len(kept) != len(classes):
             if kept:

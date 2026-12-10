@@ -1,9 +1,11 @@
 import json
+from unittest import mock
 
 import frappe
 from frappe.model.docstatus import DocStatus
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.extends import document
 from helpdesk.extends.document import (
     _sanitize_doc,
     _text,
@@ -13,7 +15,7 @@ from helpdesk.extends.document import (
     sanitize_html_fields,
     sanitize_json_html,
 )
-from helpdesk.test_utils import make_mention_html
+from helpdesk.test_utils import make_mention_html, make_ticket
 
 # Two values Frappe v15's sanitize_html returns unchanged: one parses as JSON,
 # one is a single comment to BeautifulSoup but a live <img> to a browser.
@@ -222,6 +224,23 @@ class TestSanitizeHtmlFields(FrappeTestCase):
                 sanitize_html_fields(doc)
                 self.assertEqual(doc.get(field), expected)
 
+    def test_quill_embed_classes_are_not_stored(self) -> None:
+        # Through the whole save, Frappe's own _sanitize_content pass included.
+        self.addCleanup(frappe.db.rollback)
+        ticket = make_ticket(
+            subject="quill embed classes",
+            description=(
+                '<p><img class="ql-video" src="https://example.com/v">before'
+                '<span class="ql-formula">x</span>after'
+                f'<span class="x\ufeffmention">{ENCODED_IMG}</span></p>'
+            ),
+        )
+        stored = frappe.get_doc("HD Ticket", ticket.name).description
+        for name in ("ql-video", "ql-formula", "mention"):
+            self.assertNotIn(name, stored)
+        self.assertIn('src="https://example.com/v"', stored)
+        self.assertIn("after", stored)
+
 
 # Values that are markup only once the browser decodes them: in data-* attributes
 # Frappe's mention blot reads (data-value, data-label as Helpdesk's own mentions
@@ -378,6 +397,40 @@ class TestDropMarkupData(FrappeTestCase):
             drop_markup_data(html),
             f'<p>{real}<br><img src="x" alt="a"><span>Café &amp; co</span></p>',
         )
+
+    def test_a_mention_is_checked_on_its_text_content(self) -> None:
+        # Its descendants' text and tails count; its own tail and a comment's
+        # text don't, as in the browser's textContent.
+        for html, expected in {
+            f'<span class="mention"><b>x</b>{ENCODED_IMG}</span>': (
+                f"<span><b>x</b>{ENCODED_IMG}</span>"
+            ),
+            f'<span class="mention"><b><i>{ENCODED_IMG}</i></b></span>': (
+                f"<span><b><i>{ENCODED_IMG}</i></b></span>"
+            ),
+            f'<span class="mention"><!--c-->{ENCODED_IMG}</span>': (
+                f"<span><!--c-->{ENCODED_IMG}</span>"
+            ),
+            f'<span class="mention"><span class="mention">{ENCODED_IMG}</span></span>': (
+                f"<span><span>{ENCODED_IMG}</span></span>"
+            ),
+            f'<p><span class="mention">@a</span>{ENCODED_IMG}</p>': None,
+            '<span class="mention"><!--<x>-->@a</span>': None,
+        }.items():
+            with self.subTest(html=html):
+                self.assertEqual(drop_markup_data(html), expected or html)
+
+    def test_nested_mentions_scan_each_text_once(self) -> None:
+        # Untrusted input: the check stays linear however deep mentions nest.
+        depth, text = 500, "a" * 20_000
+        opening = '<span class="mention">' * depth
+        html = f"<p>{opening}{text}{'</span>' * depth}</p>"
+        with mock.patch.object(
+            document, "DECODED_MARKUP", wraps=document.DECODED_MARKUP
+        ) as pattern:
+            self.assertIs(drop_markup_data(html), html)
+        scanned = sum(len(call.args[0]) for call in pattern.search.call_args_list)
+        self.assertLessEqual(scanned, len(text))
 
     def test_text_without_markup_in_a_mention_or_data_is_kept(self) -> None:
         for html in (
