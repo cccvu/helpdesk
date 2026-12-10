@@ -17,8 +17,9 @@ from helpdesk.extends.document import (
 
 BATCH_SIZE = 500
 # What a value drop_markup_data changes must contain: a data-* attribute, the
-# mention class, or a character reference that could spell either.
-NEEDLES = ("data-", "mention", "&#")
+# mention class or a Quill embed class (QUILL_EMBED_CLASSES), or a character
+# reference that could spell one.
+NEEDLES = ("data-", "mention", "ql-video", "ql-formula", "&#")
 
 
 def execute():
@@ -26,7 +27,8 @@ def execute():
 
     Text Editor fields (standard and custom), and the fields their controller
     sanitizes (CONTROLLER_SANITIZED_FIELDS), whose value has a data-* attribute
-    or mention text with markup (helpdesk.extends.document.drop_markup_data);
+    or mention text with markup, or a Quill embed class, however its class
+    names are separated (helpdesk.extends.document.drop_markup_data);
     then the JSON fields whose strings are HTML (JSON_HTML_FIELDS), whose
     attribute quotes the earlier whole-value sanitizing rewrote
     (class='"h4"') are put back too. Only rows whose value changes are

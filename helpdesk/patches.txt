@@ -53,5 +53,5 @@ helpdesk.patches.backfill_priority_level
 helpdesk.patches.add_tag_custom_fields
 helpdesk.patches.rename_purple_status_color
 helpdesk.patches.regenerate_field_dependency_scripts
-helpdesk.patches.drop_markup_from_stored_html
+helpdesk.patches.drop_markup_from_stored_html #v2
 helpdesk.patches.sanitize_kanban_board_json
