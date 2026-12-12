@@ -91,7 +91,11 @@ import { __ } from "@/translation";
 import { Checkbox } from "frappe-ui";
 import { computed, inject, ref } from "vue";
 
-import { gridTemplateColumns, rowClickIntent } from "./listRowActions.js";
+import {
+  gridTemplateColumns,
+  openRowLink,
+  rowClickIntent,
+} from "./listRowActions.js";
 
 const alignmentMap: Record<string, string> = {
   left: "justify-start",
@@ -138,11 +142,7 @@ function rowFallback(e: MouseEvent) {
   )
     return;
   const link = rowEl.value?.querySelector<HTMLElement>("[data-row-link]");
-  if (!link) return;
-  const intent = rowClickIntent(e);
-  if (intent === "open") link.click();
-  else if (intent === "new-tab" && link instanceof HTMLAnchorElement)
-    window.open(link.href, "_blank", "noopener");
+  openRowLink(link, rowClickIntent(e));
 }
 
 function rowFallbackAux(e: MouseEvent) {
