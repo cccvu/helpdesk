@@ -1,6 +1,7 @@
 import { useDebounceFn } from "@vueuse/core";
 import { createResource } from "frappe-ui";
-import { computed, inject, Component, ComputedRef } from "vue";
+import { computed, inject, Component, ComputedRef, InjectionKey } from "vue";
+import { likeContainsValue } from "@/components/listRowActions";
 import LucideCalendar from "~icons/lucide/calendar";
 import LucideClock from "~icons/lucide/clock";
 import LucideHash from "~icons/lucide/hash";
@@ -22,6 +23,12 @@ export interface FilterField {
 }
 
 export type FilterCondition = [string, string, any];
+
+// Maps a stored filter value to the text shown for it (e.g. a status name to its
+// customer label). A list provides it; the filter UI passes it to displayValue.
+export type FormatFilterValue = (fieldname: string, value: any) => string;
+export const formatFilterValueKey: InjectionKey<FormatFilterValue | undefined> =
+  Symbol("formatFilterValue");
 
 export interface ActiveFilter {
   field: FilterField;
@@ -299,7 +306,10 @@ export function fieldIcon(field: FilterField): Component {
   return iconMap[field.fieldtype] || LucideType;
 }
 
-export function filterSummary(filter: ActiveFilter): string {
+export function filterSummary(
+  filter: ActiveFilter,
+  format?: FormatFilterValue
+): string {
   const operatorLabels: Record<string, string> = {
     equals: "is",
     "not equals": "is not",
@@ -317,10 +327,13 @@ export function filterSummary(filter: ActiveFilter): string {
   };
   return `${filter.field.label} ${
     operatorLabels[filter.operator] || filter.operator
-  } ${displayValue(filter)}`;
+  } ${displayValue(filter, format)}`;
 }
 
-function displayValue(filter: ActiveFilter): string {
+export function displayValue(
+  filter: ActiveFilter,
+  format?: FormatFilterValue
+): string {
   const value = filter.value;
   // ratings are stored as a 0..1 fraction; show numeric ones as star counts
   // (×5). "is" uses set / not set, so leave those (and any non-numeric) alone.
@@ -333,9 +346,16 @@ function displayValue(filter: ActiveFilter): string {
       ? value.map(toStars).join(", ")
       : toStars(value);
   }
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "string") return value.replaceAll("%", "");
-  return String(value ?? "");
+  const show = (v: any) =>
+    format ? format(filter.fieldname, v) : String(v ?? "");
+  if (Array.isArray(value)) return value.map(show).join(", ");
+  if (typeof value === "string") {
+    // an assignee is matched as '%"email"%', shown as the plain email
+    const assignee =
+      filter.fieldname === "_assign" ? likeContainsValue(value) : null;
+    return show(assignee ?? value.replaceAll("%", ""));
+  }
+  return show(value);
 }
 
 const operatorMap: Record<string, string> = {
