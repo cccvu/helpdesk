@@ -1,7 +1,7 @@
 import { useDebounceFn } from "@vueuse/core";
 import { createResource } from "frappe-ui";
 import { computed, inject, Component, ComputedRef, InjectionKey } from "vue";
-import { likeContainsValue } from "@/components/listRowActions";
+import { assigneeFilter, likeContainsValue } from "@/components/listRowActions";
 import LucideCalendar from "~icons/lucide/calendar";
 import LucideClock from "~icons/lucide/clock";
 import LucideHash from "~icons/lucide/hash";
@@ -192,7 +192,16 @@ function buildCondition(
   operator: string,
   value: any
 ): FilterCondition {
-  if (operator.includes("like") && typeof value === "string") {
+  if (
+    field.fieldname === "_assign" &&
+    operator.includes("like") &&
+    typeof value === "string" &&
+    !value.includes("%")
+  ) {
+    // One assignee exactly, as a click on an avatar filters (issue 184).
+    // "@me" keeps the token the server resolves (helpdesk/api/doc.py).
+    value = value === "@me" ? "%@me%" : assigneeFilter(value)[2];
+  } else if (operator.includes("like") && typeof value === "string") {
     value = value.includes("%") ? value : `%${value}%`;
   }
   if (
