@@ -1205,6 +1205,10 @@ function filtersOverView(urlFilters) {
     : [];
 }
 
+const tracker = newRowsTracker();
+/** Rows announced since the list loaded; null when some may be missed. */
+const newCount = ref<number | null>(0);
+
 /** The params of the last list request: `list.params` aliases defaultParams. */
 let lastSubmitted = "";
 
@@ -1212,8 +1216,14 @@ let lastSubmitted = "";
 function submitList(): Promise<boolean> {
   const sent = JSON.stringify(defaultParams);
   lastSubmitted = sent;
+  // Any load shows the new rows: the pill keeps only later ones (issue 173).
+  const loaded = tracker.startLoad();
   return list.submit({ ...defaultParams }).then(
-    () => true,
+    () => {
+      loaded();
+      newCount.value = tracker.count;
+      return true;
+    },
     () => {
       // A failed request must not make its retry look redundant.
       if (lastSubmitted === sent) lastSubmitted = "";
@@ -1306,10 +1316,6 @@ function restoreScrollPosition() {
 }
 
 // --- New rows (issue 173) ---
-
-const tracker = newRowsTracker();
-/** Rows announced since the list loaded; null when some may be missed. */
-const newCount = ref<number | null>(0);
 
 /** Nobody is reading or using the list, so it may reload under them. */
 function listIdle(): boolean {

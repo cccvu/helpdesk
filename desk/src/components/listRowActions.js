@@ -320,6 +320,8 @@ export function likeContainsValue(pattern) {
  * during the reload, so run (or offer) exactly one more. `count` is the
  * notices not yet shown, or null when unknown. A success keeps only notices
  * that arrived after its start; a failure keeps everything (issue 173).
+ * Any other list load (a filter, Reload) shows the new rows too: call
+ * `startLoad()` as it starts, and the function it returns once it succeeds.
  * @returns {{
  *   readonly count: number | null,
  *   readonly reloading: boolean,
@@ -328,6 +330,7 @@ export function likeContainsValue(pattern) {
  *   startReload(): boolean,
  *   reloadSucceeded(): boolean,
  *   reloadFailed(): boolean,
+ *   startLoad(): () => void,
  * }}
  */
 export function newRowsTracker() {
@@ -338,6 +341,9 @@ export function newRowsTracker() {
   let countSince = 0;
   let unknownSince = false;
   let again = false;
+  // Monotonic, so a load knows what arrived after it started.
+  let events = 0;
+  let reconnects = 0;
 
   return {
     get count() {
@@ -347,6 +353,7 @@ export function newRowsTracker() {
       return inFlight;
     },
     event() {
+      events += 1;
       count += 1;
       if (inFlight) {
         countSince += 1;
@@ -354,6 +361,7 @@ export function newRowsTracker() {
       }
     },
     reconnect() {
+      reconnects += 1;
       unknown = true;
       if (inFlight) {
         unknownSince = true;
@@ -386,6 +394,19 @@ export function newRowsTracker() {
       const more = again;
       again = false;
       return more;
+    },
+    startLoad() {
+      const eventsAtStart = events;
+      const reconnectsAtStart = reconnects;
+      return () => {
+        const after = events - eventsAtStart;
+        count = Math.min(count, after);
+        countSince = Math.min(countSince, after);
+        if (reconnects === reconnectsAtStart) {
+          unknown = false;
+          unknownSince = false;
+        }
+      };
     },
   };
 }

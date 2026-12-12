@@ -852,6 +852,45 @@ describe("newRowsTracker", () => {
     assert.equal(t.count, 1);
   });
 
+  test("the user's own load clears the count; an event during it survives", () => {
+    const t = newRowsTracker();
+    t.event();
+    t.event();
+    const loaded = t.startLoad();
+    t.event();
+    loaded();
+    assert.equal(t.count, 1);
+  });
+
+  test("a failed load (never settled) keeps the count", () => {
+    const t = newRowsTracker();
+    t.event();
+    t.startLoad();
+    assert.equal(t.count, 1);
+  });
+
+  test("a load clears an unknown count, unless a reconnect came during it", () => {
+    const t = newRowsTracker();
+    t.reconnect();
+    t.startLoad()();
+    assert.equal(t.count, 0);
+    const loaded = t.startLoad();
+    t.reconnect();
+    loaded();
+    assert.equal(t.count, null);
+  });
+
+  test("a load during a reload caps what that reload keeps", () => {
+    const t = newRowsTracker();
+    t.startReload();
+    t.event();
+    const loaded = t.startLoad();
+    loaded();
+    assert.equal(t.count, 0);
+    assert.equal(t.reloadSucceeded(), true, "the event still asks for one more");
+    assert.equal(t.count, 0, "the load already showed that event");
+  });
+
   test("trackers are independent", () => {
     const a = newRowsTracker();
     const b = newRowsTracker();
