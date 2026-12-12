@@ -2,11 +2,13 @@
 # See license.txt
 
 import json
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.agent_home.agent_home import (
+    DASHBOARD_CHARTS,
     RECENT_ACTIVITY_LIMIT,
     get_agent_tickets,
     get_avg_first_response_time,
@@ -179,6 +181,59 @@ class TestAgentHome(FrappeTestCase):
         # Should return default layout structure
         default_layout = json.loads(get_default_agent_dashboard())
         self.assertEqual(len(result["layout"]), len(default_layout))
+
+    def _save_layout(self, layout: str):
+        frappe.get_doc(
+            {"doctype": "HD Field Layout", "user": agent_email, "layout": layout}
+        ).insert(ignore_permissions=True)
+
+    def test_dashboard_loads_only_known_charts_once(self):
+        self._save_layout(
+            json.dumps(
+                [
+                    {"chart": "agent_tickets", "layout": {}},
+                    {"chart": "agent_tickets", "layout": {}},
+                    {"chart": "_resolve_window", "layout": {}},
+                    {"chart": "dashboard", "layout": {}},
+                    {"chart": ["agent_tickets"]},
+                    "recent_activity",
+                    {"layout": {}},
+                ]
+                + [{"chart": chart, "layout": {}} for chart in DASHBOARD_CHARTS] * 3
+            )
+        )
+        mocks = {chart: Mock(return_value=chart) for chart in DASHBOARD_CHARTS}
+        with patch.dict(DASHBOARD_CHARTS, mocks):
+            result = get_dashboard()
+
+        self.assertEqual(
+            [item["chart"] for item in result["layout"]], list(DASHBOARD_CHARTS)
+        )
+        self.assertEqual([item["data"] for item in result["layout"]], list(mocks))
+        for mock in mocks.values():
+            mock.assert_called_once_with()
+
+    def test_dashboard_charts_match_the_default_layout(self):
+        default_charts = {c["chart"] for c in json.loads(get_default_agent_dashboard())}
+        self.assertEqual(default_charts, set(DASHBOARD_CHARTS))
+
+    def test_unreadable_layout_falls_back_to_the_default(self):
+        default_charts = [c["chart"] for c in json.loads(get_default_agent_dashboard())]
+        for stored in (
+            "not json",
+            '{"chart": "agent_tickets"}',
+            '"agent_tickets"',
+            "null",
+        ):
+            frappe.db.delete("HD Field Layout", {"user": agent_email})
+            self._save_layout(stored)
+            with patch.dict(
+                DASHBOARD_CHARTS, {c: Mock(return_value=None) for c in DASHBOARD_CHARTS}
+            ):
+                result = get_dashboard()
+            self.assertEqual(
+                [item["chart"] for item in result["layout"]], default_charts, stored
+            )
 
     def test_get_agent_tickets_different_periods(self):
         """Test different period options"""
