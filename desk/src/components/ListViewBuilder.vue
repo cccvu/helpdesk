@@ -15,9 +15,7 @@
     >
       <Button
         :label="__('Save Changes')"
-        v-if="
-          viewReady && (isViewUpdated || route.query.filters) && canSaveView
-        "
+        v-if="showSaveChanges"
         @click="saveChanges"
       />
       <Reload @click="handleReload" :loading="list.loading" />
@@ -31,6 +29,11 @@
     <div v-else class="flex justify-between items-center w-full">
       <div data-list-filter-trigger class="contents"><Filter /></div>
       <div class="flex items-center gap-2">
+        <Button
+          :label="__('Save Changes')"
+          v-if="showSaveChanges"
+          @click="saveChanges"
+        />
         <Reload @click="handleReload" :loading="list.loading" />
         <SortBy :hide-label="isMobileView" />
       </div>
@@ -824,20 +827,46 @@ async function applyCellFilter(
   button: HTMLElement | null
 ) {
   const previous = normalizeFilters(defaultParams.filters);
-  // Already filtered by exactly this (or a double-click's second click).
-  const wanted = JSON.stringify(condition);
-  if (previous.some((c) => JSON.stringify(c) === wanted)) return;
   const next = [
     ...previous.filter(([field]) => field !== condition[0]),
     condition,
   ];
-  const pushed = JSON.stringify(next);
+  let pushed: string | null = JSON.stringify(next);
+  const ours = () =>
+    route.name === listRouteName && route.query.filters === pushed;
+  // A click filter is never saved, so the toast always says so (issue 247).
+  const showToast = (undoable: boolean) =>
+    toast(
+      () =>
+        h("span", __("Filtered by {0}: {1} (not saved)", [label, text])),
+      {
+        id: CELL_FILTER_TOAST,
+        duration: 8000,
+        // Explicit: a toast replaced under the same id keeps an omitted action.
+        action: undoable
+          ? {
+              label: __("Undo"),
+              onClick: () => {
+                // Only the change this toast offered to undo.
+                if (ours()) router.back();
+              },
+            }
+          : undefined,
+      }
+    );
+  // Already filtered by exactly this (or a double-click's second click): say
+  // so again, with Undo only while the URL still holds our own push.
+  const wanted = JSON.stringify(condition);
+  if (previous.some((c) => JSON.stringify(c) === wanted)) {
+    pushed = cellFilterPushed;
+    showToast(pushed != null && ours());
+    return;
+  }
   focusAfterReload = button;
   if (pushed === route.query.filters) {
     // The URL already holds it, but a named view's popover edit moved the list
     // off it in place, and the router refuses a duplicate navigation.
     applyUrlFilters();
-    list.submit({ ...defaultParams });
     return;
   }
   cellFilterPushed = pushed;
@@ -845,24 +874,11 @@ async function applyCellFilter(
   const failure = await router.push({
     query: { ...route.query, filters: pushed },
   });
-  const ours = () =>
-    route.name === listRouteName && route.query.filters === pushed;
   if (failure || !ours()) {
     focusAfterReload = null;
     return;
   }
-
-  toast(() => h("span", __("Filtered by {0}: {1}", [label, text])), {
-    id: CELL_FILTER_TOAST,
-    duration: 8000,
-    action: {
-      label: __("Undo"),
-      onClick: () => {
-        // Only the change this toast offered to undo.
-        if (ours()) router.back();
-      },
-    },
-  });
+  showToast(true);
 }
 
 /**
@@ -876,11 +892,22 @@ function restoreFocusAfterReload() {
   if (!button || document.activeElement !== button) return;
   nextTick(() => {
     if (button.isConnected) return;
-    document
-      .querySelector<HTMLElement>("[data-list-filter-trigger] button")
-      ?.focus();
+    focusFilterTrigger();
   });
 }
+
+function focusFilterTrigger() {
+  document
+    .querySelector<HTMLElement>("[data-list-filter-trigger] button")
+    ?.focus();
+}
+
+const showSaveChanges = computed(
+  () =>
+    viewReady.value &&
+    Boolean(isViewUpdated.value || route.query.filters) &&
+    canSaveView.value
+);
 
 const showViewControls = computed(() => {
   return (
@@ -940,14 +967,14 @@ function applyFilters(filters) {
 
   // automatically update filters for default view
   if (!defaultParams.is_default) {
-    list.submit({ ...defaultParams });
+    submitList();
     return;
   }
   handleViewUpdate(defaultParams.filters);
   viewFilters = defaultParams.filters;
   isViewUpdated.value = false;
   if (route.query.filters == null) {
-    list.submit({ ...defaultParams });
+    submitList();
   } else {
     // the route watch reloads the list
     router.replace({ query: { ...route.query, filters: undefined } });
@@ -957,7 +984,7 @@ function applyFilters(filters) {
 function applySort(order_by: string) {
   isViewUpdated.value = true;
   defaultParams.order_by = order_by;
-  list.submit({ ...defaultParams, order_by });
+  submitList();
   if (!defaultParams.is_default) return;
   // The view's own filters: a cell filter is saved only by Save Changes.
   handleViewUpdate(viewFilters);
@@ -973,7 +1000,7 @@ function updateColumns(obj) {
   });
   columns.value = defaultParams.columns = isDefault ? "" : _columns;
   defaultParams.rows = isDefault ? "" : rows;
-  list.reload({ ...defaultParams });
+  submitList();
 }
 
 function reload(reset: boolean = false) {
@@ -987,7 +1014,7 @@ function reload(reset: boolean = false) {
     defaultParams.rows = [];
     defaultParams.is_default = true;
   }
-  list.reload({ ...defaultParams });
+  submitList();
 }
 
 function handlePageLength(count: number, loadMore: boolean = false) {
@@ -1005,7 +1032,7 @@ function handlePageLength(count: number, loadMore: boolean = false) {
     defaultParams.page_length = count;
     defaultParams.page_length_count = count;
   }
-  list.reload();
+  submitList();
 }
 
 /** Saves `filters` with the list's sort, columns and rows to the current view. */
@@ -1063,11 +1090,17 @@ function saveChanges() {
   const filters = defaultParams.filters;
   const view = route.query.view;
   const urlFilters = route.query.filters;
-  handleViewUpdate(filters, () => {
+  handleViewUpdate(filters, async () => {
     if (route.query.view !== view) return;
     viewFilters = filters;
     if (urlFilters != null && route.query.filters === urlFilters) {
-      router.replace({ query: { ...route.query, filters: undefined } });
+      await router.replace({ query: { ...route.query, filters: undefined } });
+    }
+    // The button leaves once there is nothing to save: keep focus in the
+    // view controls, not on the page (issue 247).
+    await nextTick();
+    if (!document.activeElement || document.activeElement === document.body) {
+      focusFilterTrigger();
     }
   });
 }
@@ -1092,8 +1125,7 @@ function handleReload() {
 function handleViewChanges() {
   toast.dismiss(CELL_FILTER_TOAST);
   if (!switchToView(route.query.view as string)) return;
-  applyUrlFilters();
-  list.submit({ ...defaultParams });
+  applyUrlFilters({ force: true });
 }
 
 /** Base for URL filters, so repeated pushes layer on the view, not each other. */
@@ -1129,18 +1161,41 @@ function switchToView(view: string): boolean {
   return true;
 }
 
-/** Touches `filters` only, so filtering never resets the user's sort. */
-function applyUrlFilters() {
+/**
+ * The one path that loads the URL's filters (mount, Reload, the route watch,
+ * a repeated cell filter). It touches `filters` only, so filtering never
+ * resets the user's sort, and skips a request equal to the last one, as after
+ * Save Changes clears `?filters` (issue 247). `force` reloads anyway.
+ */
+function applyUrlFilters({ force = false } = {}) {
   viewReady.value = true;
-  const urlFilters = parseUrlFilters();
-  if (!urlFilters) {
-    defaultParams.filters = viewFilters;
-    return;
-  }
+  defaultParams.filters = filtersOverView(parseUrlFilters());
+  if (force || JSON.stringify(defaultParams) !== lastSubmitted) submitList();
+}
+
+function filtersOverView(urlFilters) {
+  if (!urlFilters) return viewFilters;
   const overriddenFields = new Set(urlFilters.map((c) => c[0]));
-  defaultParams.filters = urlFilters.length
+  return urlFilters.length
     ? [...viewFilters.filter((c) => !overriddenFields.has(c[0])), ...urlFilters]
     : [];
+}
+
+/** The params of the last list request: `list.params` aliases defaultParams. */
+let lastSubmitted = "";
+
+/** Every list request. Resolves false on an error (frappe-ui reports it). */
+function submitList(): Promise<boolean> {
+  const sent = JSON.stringify(defaultParams);
+  lastSubmitted = sent;
+  return list.submit({ ...defaultParams }).then(
+    () => true,
+    () => {
+      // A failed request must not make its retry look redundant.
+      if (lastSubmitted === sent) lastSubmitted = "";
+      return false;
+    }
+  );
 }
 
 /** null when the URL carries no filters; [] means "clear them". */
@@ -1176,7 +1231,6 @@ watch(
     if (filters !== cellFilterPushed) toast.dismiss(CELL_FILTER_TOAST);
     if (view !== previousView && !switchToView(view)) return;
     applyUrlFilters();
-    list.submit({ ...defaultParams });
   }
 );
 
