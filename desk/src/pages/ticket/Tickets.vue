@@ -249,6 +249,15 @@ const options = computed(() => ({
           )
         : undefined,
   },
+  // Agents only: the portal isn't told about new tickets.
+  newRowsLabel: isCustomerPortal.value
+    ? undefined
+    : (n: number | null) =>
+        n == null
+          ? __("New tickets")
+          : n === 1
+          ? __("1 new ticket")
+          : __("{0} new tickets", [n]),
   rowRoute: {
     name: isCustomerPortal.value ? "TicketCustomer" : "TicketAgent",
     prop: "ticketId",
@@ -479,6 +488,15 @@ function onViewModalUpdate(viewInfo: any, action: string) {
   handleView(viewInfo, action, viewDialogConfig, () => listViewRef.value?.list);
 }
 
+// Named, so `off` removes only this page's listener (issue 173).
+function onNewTicket() {
+  listViewRef.value?.offerReload();
+}
+// Tickets created while the socket was down sent no event.
+function onReconnect() {
+  listViewRef.value?.offerReload({ unknown: true });
+}
+
 onMounted(() => {
   if (!route.query.view) {
     currentView.value = {
@@ -487,15 +505,15 @@ onMounted(() => {
     };
   }
   if (!isCustomerPortal.value) {
-    $socket.on("helpdesk:new-ticket", () => {
-      listViewRef.value?.reload();
-    });
+    $socket.on("helpdesk:new-ticket", onNewTicket);
+    $socket.io.on("reconnect", onReconnect);
   }
 });
 
 onUnmounted(() => {
   if (!isCustomerPortal.value) {
-    $socket.off("helpdesk:new-ticket");
+    $socket.off("helpdesk:new-ticket", onNewTicket);
+    $socket.io.off("reconnect", onReconnect);
   }
 });
 

@@ -40,6 +40,22 @@
     </div>
   </div>
 
+  <!--
+    New rows (issue 173). Always mounted, for its live region; out of flow
+    (h-0), so showing it never moves the row under the pointer.
+  -->
+  <div
+    v-if="options.newRowsLabel"
+    class="pointer-events-none sticky top-2 z-[5] h-0"
+  >
+    <NewRowsPill
+      class="[&>button]:pointer-events-auto"
+      :count="newCount"
+      :label="options.newRowsLabel"
+      @load="loadNewRows"
+    />
+  </div>
+
   <!-- Loading State -->
   <div
     v-if="list.loading && !list.data?.data?.length"
@@ -83,7 +99,6 @@
         v-slot="{ idx, column, item, row }"
         :group-by-actions="options.groupByActions"
         :title-label="(r) => String(r[titleKey] || r.name)"
-        @scrollend="handleListScroll"
         class="list-rows"
       >
         <ListRowItem :item="item" :column="column" :row="row">
@@ -262,6 +277,7 @@ import {
   FILTER_BUTTON_CLASS,
   openRowLink,
   resolveTitleKey,
+  newRowsTracker,
   ROW_PEEK_ATTRS,
   rowCellActions,
   staleSelections,
@@ -270,6 +286,7 @@ import {
 import { listFilters } from "./listViewFilters";
 import ListRows from "./ListRows.vue";
 import ListViewHeader from "./ListViewHeader.vue";
+import NewRowsPill from "./NewRowsPill.vue";
 
 interface P {
   options: {
@@ -298,6 +315,8 @@ interface P {
     title?: string;
     /** How the filter UI shows a stored value, e.g. a status's portal label. */
     formatFilterValue?: FormatFilterValue;
+    /** The "N new" pill's text (null: unknown); no pill without it. */
+    newRowsLabel?: (count: number | null) => string;
   };
 }
 
@@ -507,6 +526,7 @@ const list = createResource({
       }
     }
     restoreFocusAfterReload();
+    restoreScrollPosition();
   },
 });
 
@@ -516,6 +536,7 @@ const listViewEl = ref(null);
 const exposeFunctions = {
   list,
   reload,
+  offerReload,
   unselectAll: () => {},
 };
 
@@ -950,6 +971,9 @@ listFilters.value = {
   apply: applyFilters,
 };
 onUnmounted(() => {
+  document.removeEventListener("scrollend", handleListScroll, {
+    capture: true,
+  });
   listFilters.value = null;
   toast.dismiss(CELL_FILTER_TOAST);
 });
@@ -1234,19 +1258,96 @@ watch(
   }
 );
 
+/** frappe-ui ListView's root element, while it is rendered. */
+function listRoot(): HTMLElement | null {
+  return (listViewEl.value as any)?.$el ?? null;
+}
+
+/**
+ * The element the rows scroll in: their nearest scrolled ancestor (list pages
+ * don't bound their height, so today the layout's), else the layout's
+ * scroller. Scroll restore and new rows both read it (issues 173, 174).
+ */
+function scroller(): HTMLElement | null {
+  const root = listRoot();
+  if (!root) return null;
+  let el: HTMLElement | null =
+    root.querySelector<HTMLElement>(".list-rows") ?? root;
+  for (; el; el = el.parentElement) {
+    if (
+      el.scrollHeight > el.clientHeight &&
+      /auto|scroll/.test(getComputedStyle(el).overflowY)
+    ) {
+      return el;
+    }
+  }
+  return root.closest<HTMLElement>(".overflow-auto");
+}
+
 const listScrollPosition = useStorage(
   `list_position+${props.options.doctype}`,
   0
 );
-function handleListScroll(e) {
-  listScrollPosition.value = e.target.scrollTop;
+// scrollend doesn't bubble: listened for in the capture phase.
+function handleListScroll(e: Event) {
+  if (e.target === scroller()) {
+    listScrollPosition.value = (e.target as HTMLElement).scrollTop;
+  }
 }
-function handleScrollPosition() {
-  setTimeout(() => {
-    const listContainer = document.querySelector(".list-rows");
-    if (!listContainer) return;
-    listContainer.scrollTop = listScrollPosition.value;
-  }, 200);
+let scrollRestored = false;
+/** Once, when the first rows are in: before that there is nothing to scroll. */
+function restoreScrollPosition() {
+  if (scrollRestored) return;
+  scrollRestored = true;
+  nextTick(() => {
+    const el = scroller();
+    if (el) el.scrollTop = listScrollPosition.value;
+  });
+}
+
+// --- New rows (issue 173) ---
+
+const tracker = newRowsTracker();
+/** Rows announced since the list loaded; null when some may be missed. */
+const newCount = ref<number | null>(0);
+
+/** Nobody is reading or using the list, so it may reload under them. */
+function listIdle(): boolean {
+  const root = listRoot();
+  if (!root) return true;
+  return (
+    (scroller()?.scrollTop ?? 0) === 0 &&
+    !root.matches(":hover") &&
+    !root.contains(document.activeElement) &&
+    !(listViewEl.value as any)?.selections?.size
+  );
+}
+
+/**
+ * A row was added (`unknown`: after a reconnect, some may be missed). An idle
+ * list reloads at once; otherwise the pill offers it.
+ */
+function offerReload({ unknown = false } = {}) {
+  if (unknown) tracker.reconnect();
+  else tracker.event();
+  newCount.value = tracker.count;
+  if (listIdle()) reloadNewRows();
+}
+
+async function reloadNewRows() {
+  // Another request (a filter, a sort) is on its way and its response must
+  // win: keep the count, the pill stays.
+  if (list.loading && !tracker.reloading) return;
+  if (!tracker.startReload()) return; // one in flight; it runs once more
+  const ok = await submitList();
+  const again = ok ? tracker.reloadSucceeded() : tracker.reloadFailed();
+  newCount.value = tracker.count;
+  if (again && listIdle()) reloadNewRows();
+}
+
+function loadNewRows() {
+  reloadNewRows();
+  scroller()?.scrollTo({ top: 0 });
 }
 
 function handleColumnResize({ key, width, save } = {}) {
@@ -1261,7 +1362,10 @@ function handleColumnResize({ key, width, save } = {}) {
 }
 
 onMounted(async () => {
-  handleScrollPosition();
+  document.addEventListener("scrollend", handleListScroll, {
+    capture: true,
+    passive: true,
+  });
 
   if (views.data?.length > 0 && views.filters?.dt === options.value.doctype) {
     handleViewChanges();
