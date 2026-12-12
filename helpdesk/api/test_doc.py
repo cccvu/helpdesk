@@ -241,3 +241,74 @@ class TestListGroupBy(FrappeTestCase):
             doc.get_list_data("Contact", is_default=True)
 
         self.assertEqual(contact_default_rows, expected)
+
+
+AT_ME_USER = "at_me_user@example.com"
+
+
+class TestAtMeFilters(FrappeTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.original_user = frappe.session.user
+        frappe.set_user("Administrator")
+        create_user(AT_ME_USER)
+
+    def setUp(self):
+        frappe.set_user(AT_ME_USER)
+
+    def tearDown(self):
+        frappe.set_user(self.original_user or "Administrator")
+
+    def test_exact_at_me_matches_one_assignee(self):
+        # Issue 184: '%"@me"%' becomes the quoted user with `_` escaped, so it
+        # can't match an email that differs only where this one has `_`.
+        exact = '%"at\\_me\\_user@example.com"%'
+        self.assertEqual(
+            doc.handle_at_me_support([["_assign", "LIKE", '%"@me"%']]),
+            [["_assign", "LIKE", exact]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support({"_assign": ["LIKE", '%"@me"%']}),
+            {"_assign": ["LIKE", exact]},
+        )
+
+    def test_legacy_at_me_on_assign_is_exact(self):
+        # The standard views store '%@me%' on _assign: it means "assigned to me".
+        exact = '%"at\\_me\\_user@example.com"%'
+        self.assertEqual(
+            doc.handle_at_me_support([["_assign", "LIKE", "%@me%"]]),
+            [["_assign", "LIKE", exact]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support([["HD Ticket", "_assign", "LIKE", "%@me%"]]),
+            [["HD Ticket", "_assign", "LIKE", exact]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support({"_assign": ["LIKE", "%@me%"]}),
+            {"_assign": ["LIKE", exact]},
+        )
+
+    def test_legacy_at_me_forms_elsewhere_still_resolve(self):
+        # Other fields keep the loose form; saved views and old frontends send it.
+        self.assertEqual(
+            doc.handle_at_me_support(
+                [["owner", "LIKE", "%@me%"], ["owner", "=", "@me"]]
+            ),
+            [["owner", "LIKE", f"%{AT_ME_USER}%"], ["owner", "=", AT_ME_USER]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support({"modified_by": ["LIKE", "%@me%"]}),
+            {"modified_by": ["LIKE", f"%{AT_ME_USER}%"]},
+        )
+        self.assertEqual(
+            doc.handle_at_me_support({"owner": "@me", "status": "Open"}),
+            {"owner": AT_ME_USER, "status": "Open"},
+        )
+        self.assertEqual(
+            doc.handle_at_me_support([["owner", "in", ["@me", "x@example.com"]]]),
+            [["owner", "in", [AT_ME_USER, "x@example.com"]]],
+        )
+
+    def test_escape_like(self):
+        self.assertEqual(doc.escape_like("a_b%c\\d"), "a\\_b\\%c\\\\d")

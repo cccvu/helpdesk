@@ -198,9 +198,9 @@ function buildCondition(
     typeof value === "string" &&
     !value.includes("%")
   ) {
-    // One assignee exactly, as a click on an avatar filters (issue 184).
-    // "@me" keeps the token the server resolves (helpdesk/api/doc.py).
-    value = value === "@me" ? "%@me%" : assigneeFilter(value)[2];
+    // One assignee exactly, as a click on an avatar filters (issue 184);
+    // the server resolves '%"@me"%' the same way (helpdesk/api/doc.py).
+    value = assigneeFilter(value)[2];
   } else if (operator.includes("like") && typeof value === "string") {
     value = value.includes("%") ? value : `%${value}%`;
   }

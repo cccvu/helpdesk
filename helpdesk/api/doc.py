@@ -597,27 +597,42 @@ def handle_at_me_support(filters):
     # Converts @me in filters to current user
     if isinstance(filters, dict):
         for key in filters:
-            _replace_at_me(filters, key)
+            _replace_at_me(filters, key, key)
         return filters
     for condition in filters:
         if isinstance(condition, list) and condition:
-            _replace_at_me(condition, len(condition) - 1)
+            # [field, op, value] or [doctype, field, op, value]
+            field = condition[-3] if len(condition) >= 3 else None
+            _replace_at_me(condition, len(condition) - 1, field)
     return filters
 
 
-def _replace_at_me(container, key):
+def _replace_at_me(container, key, field):
     value = container[key]
     if isinstance(value, list):
-        if "@me" in value:
-            value[value.index("@me")] = frappe.session.user
-        elif "%@me%" in value:
-            index = [i for i, v in enumerate(value) if v == "%@me%"]
-            for i in index:
-                value[i] = "%" + frappe.session.user + "%"
-    elif value == "@me":
-        container[key] = frappe.session.user
-    elif value == "%@me%":
-        container[key] = "%" + frappe.session.user + "%"
+        for i, v in enumerate(value):
+            value[i] = _resolve_at_me(v, field)
+    else:
+        container[key] = _resolve_at_me(value, field)
+
+
+def _resolve_at_me(value, field):
+    user = frappe.session.user
+    if value == "@me":
+        return user
+    # _assign is a JSON list of quoted names, so the legacy form there (the
+    # standard views store it) means "assigned to me" too (issue 184).
+    if value == '%"@me"%' or (value == "%@me%" and field == "_assign"):
+        # The quoted, escaped name matches only this user.
+        return '%"' + escape_like(user) + '"%'
+    if value == "%@me%":
+        return "%" + user + "%"
+    return value
+
+
+def escape_like(value: str) -> str:
+    """Escapes LIKE's wildcards and its escape, MariaDB's default backslash."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def handle_assigned_on_filter(filters, doctype):

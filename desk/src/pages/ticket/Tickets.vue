@@ -64,7 +64,10 @@ import BulkAssignModal from "@/components/ticket-agent/BulkAssignModal.vue";
 import BulkEditModal from "@/components/ticket-agent/BulkEditModal.vue";
 import BulkReplyModal from "@/components/ticket-agent/BulkReplyModal.vue";
 import ExportModal from "@/components/ticket/ExportModal.vue";
-import { ROW_PEEK_ATTRS } from "@/components/listRowActions.js";
+import {
+  assigneeFilter,
+  ROW_PEEK_ATTRS,
+} from "@/components/listRowActions.js";
 import ViewBreadcrumbs from "@/components/ViewBreadcrumbs.vue";
 import { normalizeFilters } from "@/components/view-controls/filter";
 import ViewModal from "@/components/ViewModal.vue";
@@ -350,15 +353,19 @@ async function exportRows(
   const fields = JSON.stringify(list.data.columns.map((f) => f.key));
   const order_by = list.params.order_by;
 
-  // Resolve `@me` filters to the current session user before export
-  const resolveAtMe = (entry: any) => {
-    if (Array.isArray(entry)) return entry.map(resolveAtMe);
+  // Resolve `@me` filters to the current session user before export, as
+  // helpdesk/api/doc.py does: on _assign, either form is one exact assignee.
+  const resolveAtMe = (field: string, entry: any) => {
+    if (Array.isArray(entry)) return entry.map((e) => resolveAtMe(field, e));
     if (entry === "@me") return userId;
+    if (entry === '%"@me"%' || (entry === "%@me%" && field === "_assign")) {
+      return assigneeFilter(userId)[2];
+    }
     if (entry === "%@me%") return `%${userId}%`;
     return entry;
   };
   const conditions = normalizeFilters(list.params.filters).map(
-    ([field, operator, value]) => [field, operator, resolveAtMe(value)]
+    ([field, operator, value]) => [field, operator, resolveAtMe(field, value)]
   );
   let pageLength: number;
 
