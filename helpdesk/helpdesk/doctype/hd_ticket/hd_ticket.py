@@ -1481,7 +1481,7 @@ class HDTicket(Document):
 
     @staticmethod
     def filter_standard_fields(fields):
-        for f in fields:
+        for f in list(fields):
             if f["name"] in customer_not_allowed_fields:
                 fields.remove(f)
         return fields

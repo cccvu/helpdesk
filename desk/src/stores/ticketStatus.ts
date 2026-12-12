@@ -7,6 +7,7 @@ export const useTicketStatusStore = defineStore("ticketStatus", () => {
     doctype: "HD Ticket Status",
     cache: ["HD Ticket Status", "list"],
     fields: [
+      "name",
       "label_agent",
       "label_customer",
       "order",
@@ -29,10 +30,15 @@ export const useTicketStatusStore = defineStore("ticketStatus", () => {
     },
   });
 
+  // The stored status is the name; a customer label can equal another
+  // status's name, so the name wins and the labels are the fallback.
   function getStatus(label: string): HDTicketStatus | undefined {
-    return statuses.data?.find(
-      (s: HDTicketStatus) =>
-        s.label_agent === label || s.label_customer === label
+    const all: HDTicketStatus[] | undefined = statuses.data;
+    return (
+      all?.find((s) => (s.name ?? s.label_agent) === label) ??
+      all?.find(
+        (s) => s.label_agent === label || s.label_customer === label
+      )
     );
   }
   const colorMap = {

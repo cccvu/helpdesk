@@ -181,7 +181,7 @@ def get_list_data(
                 options = [u for u in options if u]
                 options = [category_name for category_name in options if category_name]
                 # a Link value is labelled with its target's title when the user
-                # may read it (Frappe's link-title rules), otherwise with itself
+                # may select it (Frappe's link-title rules), otherwise with itself
                 titles = {}
                 if link_doctype and (title_field := get_link_title_field(link_doctype)):
                     titles = {
@@ -257,8 +257,8 @@ def get_link_title_field(doctype: str) -> str | None:
     name or the user may not read the title.
 
     Backport of Frappe develop's `frappe.desk.link_title.get_link_title_field`
-    (the `select` check, frappe/frappe PR #43391; version-16's copy checks
-    `read`); import it from there once the pinned Frappe ships it. Unlike
+    (the `select` check, frappe/frappe PR #43391); import it from there once
+    the pinned Frappe ships it. Unlike
     upstream, it also returns None for an empty doctype, a missing one
     (clearing the queued message, as v15's `get_link_title` does), and a
     doctype whose titles `frappe.get_list` can't read.
@@ -286,7 +286,7 @@ def get_link_title_field(doctype: str) -> str | None:
 
 def get_link_titles(doctype: str, title_field: str, names: set) -> dict:
     """
-    Titles of the documents among `names` the user may read, keyed by name.
+    Titles of the documents among `names` the user may select, keyed by name.
 
     Backport of Frappe develop's `frappe.desk.link_title.get_link_titles`.
     """

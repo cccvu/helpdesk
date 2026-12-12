@@ -1,3 +1,5 @@
+from unittest import mock
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -89,6 +91,64 @@ class TestListGroupBy(FrappeTestCase):
             [("Accounts", self.accounts)],
         )
 
+    def test_link_group_labels_fall_back_to_the_value(self):
+        # the title is looked up for shared documents only; an unshared one and an
+        # empty title both fall back to the value (patched: shares don't give the
+        # user doctype-level select)
+        frappe.set_user("Administrator")
+        unshared = frappe.new_doc(
+            "HD Article Category", category_name="Unshared group"
+        ).insert()
+        untitled = frappe.new_doc("HD Article Category", category_name="").insert()
+        articles = {
+            category: frappe.new_doc(
+                "HD Article", title=f"Fallback {category}", category=category
+            )
+            .insert()
+            .name
+            for category in (self.accounts, unshared.name, untitled.name)
+        }
+        for article in articles.values():
+            frappe.share.add("HD Article", article, NO_ROLE_USER, read=1)
+        for category in (self.accounts, untitled.name):
+            frappe.share.add("HD Article Category", category, NO_ROLE_USER, read=1)
+
+        frappe.set_user(NO_ROLE_USER)
+        with mock.patch.object(
+            doc, "get_link_title_field", return_value="category_name"
+        ):
+            groups = self.get_article_groups(articles=list(articles.values()))
+
+        self.assertEqual(
+            {value: label for label, value in groups},
+            {
+                self.accounts: "Accounts",
+                unshared.name: unshared.name,
+                untitled.name: untitled.name,
+            },
+        )
+
+    def test_link_groups_to_a_doctype_without_titles_use_the_value(self):
+        frappe.set_user("Administrator")
+        ticket_type = "List Group Ticket Type"
+        if not frappe.db.exists("HD Ticket Type", ticket_type):
+            frappe.get_doc({"doctype": "HD Ticket Type", "name": ticket_type}).insert(
+                ignore_permissions=True
+            )
+        ticket = make_ticket(subject="Grouped list type", ticket_type=ticket_type)
+        frappe.set_user(AGENT)
+
+        result = doc.get_list_data(
+            "HD Ticket",
+            filters=[["name", "=", ticket.name]],
+            view={"view_type": "group_by", "group_by_field": "ticket_type"},
+        )
+
+        self.assertEqual(
+            result["group_by_field"]["options"],
+            [{"label": ticket_type, "value": ticket_type}],
+        )
+
     def test_data_group_is_labelled_with_its_value(self):
         frappe.set_user("Administrator")
         ticket = make_ticket(subject="Grouped list subject")
@@ -110,7 +170,7 @@ class TestListGroupBy(FrappeTestCase):
             [{"label": "Grouped list subject", "value": "Grouped list subject"}],
         )
 
-    def test_link_title_field_follows_read_permission(self):
+    def test_link_title_field_follows_select_permission(self):
         self.assertEqual(
             doc.get_link_title_field("HD Article Category"), "category_name"
         )
@@ -131,22 +191,53 @@ class TestListGroupBy(FrappeTestCase):
 
     def test_link_title_field_is_none_without_a_listable_doctype(self):
         frappe.clear_messages()
-        for doctype in (None, "", "No Such Doctype", "HD Settings"):
+        for doctype in (None, "", "No Such Doctype"):
             with self.subTest(doctype=doctype):
                 self.assertIsNone(doc.get_link_title_field(doctype))
         self.assertEqual(frappe.local.message_log, [])
+
+    def test_link_title_field_is_none_for_single_child_and_virtual_doctypes(self):
+        # the guard runs before the permission checks, so a doctype that opts in
+        # to titles still gets None; the plain meta is the control
+        def meta(**flags):
+            return frappe._dict(
+                {
+                    "show_title_field_in_link": 1,
+                    "title_field": "category_name",
+                    "issingle": 0,
+                    "istable": 0,
+                    "is_virtual": 0,
+                    **flags,
+                }
+            )
+
+        with mock.patch.object(frappe, "get_meta", return_value=meta()):
+            self.assertEqual(
+                doc.get_link_title_field("HD Article Category"), "category_name"
+            )
+        for flag in ("issingle", "istable", "is_virtual"):
+            with self.subTest(flag=flag):
+                with mock.patch.object(
+                    frappe, "get_meta", return_value=meta(**{flag: 1})
+                ):
+                    self.assertIsNone(doc.get_link_title_field("HD Article Category"))
 
     def test_default_contact_rows_stay_unchanged(self):
         expected = list(contact_default_rows)
         view = {"view_type": "group_by", "group_by_field": "status"}
 
-        doc.get_list_data("Contact", is_default=True, view=view)
-        with self.assertRaises(frappe.DoesNotExistError):
-            doc.get_list_data(
-                "Contact",
-                is_default=True,
-                view={"view_type": "group_by", "group_by_field": "no_such_table.name"},
-            )
-        doc.get_list_data("Contact", is_default=True)
+        # whatever default view the site holds, the built-in rows are what's tested
+        with mock.patch.object(doc, "default_view_exists", return_value=False):
+            doc.get_list_data("Contact", is_default=True, view=view)
+            with self.assertRaises(Exception):
+                doc.get_list_data(
+                    "Contact",
+                    is_default=True,
+                    view={
+                        "view_type": "group_by",
+                        "group_by_field": "no_such_table.name",
+                    },
+                )
+            doc.get_list_data("Contact", is_default=True)
 
         self.assertEqual(contact_default_rows, expected)

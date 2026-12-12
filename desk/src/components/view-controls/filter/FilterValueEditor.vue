@@ -131,10 +131,12 @@ import {
   Rating,
   TextInput,
 } from "frappe-ui";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
+import { likeContainsValue } from "@/components/listRowActions";
 import {
   ActiveFilter,
   FilterField,
+  formatFilterValueKey,
   multiValueFields,
   useFilter,
   useLinkSearch,
@@ -160,6 +162,7 @@ const emit = defineEmits<E>();
 
 const { getOperators, getDefaultOperator, getSelectOptions, timespanOptions } =
   useFilter();
+const formatFilterValue = inject(formatFilterValueKey, undefined);
 
 const operator = ref(props.filter?.operator || getDefaultOperator(props.field));
 const value = ref(props.filter?.value ?? defaultValueFor(operator.value));
@@ -240,9 +243,13 @@ const options = computed<Array<{ label: string; value: string }>>(() => {
     props.field.fieldtype === "Check"
       ? ["Yes", "No"]
       : getSelectOptions(props.field.options);
+  const format = (option: string) =>
+    formatFilterValue && props.field.fieldtype !== "Check"
+      ? formatFilterValue(props.field.fieldname, option)
+      : option;
   return values
-    .filter(matches)
-    .map((option) => ({ label: option, value: option }));
+    .map((option) => ({ label: format(option), value: option }))
+    .filter((option) => matches(option.label));
 });
 
 const dateRangeValue = computed(() =>
@@ -270,7 +277,12 @@ function defaultValueFor(operatorName: string): any {
 
 function plainText(rawValue: any): string {
   if (Array.isArray(rawValue)) return rawValue.join(", ");
-  if (typeof rawValue === "string") return rawValue.replaceAll("%", "");
+  if (typeof rawValue === "string") {
+    // an assignee is matched as '%"email"%'; the list holds plain emails
+    const assignee =
+      props.field.fieldname === "_assign" ? likeContainsValue(rawValue) : null;
+    return assignee ?? rawValue.replaceAll("%", "");
+  }
   return rawValue == null ? "" : String(rawValue);
 }
 
