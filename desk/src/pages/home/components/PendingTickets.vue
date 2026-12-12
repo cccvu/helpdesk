@@ -48,7 +48,7 @@
             v-for="ticket in chartConfig?.tickets"
             :key="ticket.name"
             @click="goToTicket(ticket)"
-            class="text-sm cursor-pointer hover:bg-surface-sidebar border-t border-outline-elevation-2"
+            class="text-sm cursor-pointer hover:bg-surface-gray-1 border-t border-outline-elevation-2"
           >
             <td class="p-2 py-3 whitespace-nowrap">{{ ticket.name }}</td>
             <td class="p-2 py-3 w-full max-w-0 truncate">

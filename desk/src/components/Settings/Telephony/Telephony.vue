@@ -35,7 +35,7 @@
         <div class="flex-1 flex flex-col">
           <!-- General -->
           <div
-            class="flex items-center justify-between gap-8 py-3 hover:bg-surface-sidebar rounded px-2"
+            class="flex items-center justify-between gap-8 py-3 hover:bg-surface-gray-1 rounded px-2"
           >
             <div class="flex flex-col">
               <div class="text-p-base-medium text-ink-gray-7 truncate">
@@ -64,7 +64,7 @@
           <div class="h-px border-t mx-2 border-outline-elevation-2" />
 
           <div
-            class="flex items-center justify-between py-3 cursor-pointer rounded hover:bg-surface-sidebar px-2"
+            class="flex items-center justify-between py-3 cursor-pointer rounded hover:bg-surface-gray-1 px-2"
             @click="emit('updateStep', 'twilio-settings')"
           >
             <div class="flex flex-col">
@@ -88,7 +88,7 @@
           <div class="h-px border-t mx-2 border-outline-elevation-2" />
 
           <div
-            class="flex items-center justify-between py-3 cursor-pointer rounded hover:bg-surface-sidebar px-2"
+            class="flex items-center justify-between py-3 cursor-pointer rounded hover:bg-surface-gray-1 px-2"
             @click="emit('updateStep', 'exotel-settings')"
           >
             <div class="flex flex-col">
