@@ -165,7 +165,13 @@ const selectBannerActions = [
 
 const options = computed(() => ({
   doctype: "HD Ticket",
+  title: __("Tickets"),
   titleField: "subject",
+  // Filters store the status name; the portal shows its customer label.
+  formatFilterValue: isCustomerPortal.value
+    ? (field: string, value: any) =>
+        field === "status" ? getStatus(value)?.label_customer ?? value : value
+    : undefined,
   columnConfig: {
     subject: {
       custom: ({ row, item }) => {

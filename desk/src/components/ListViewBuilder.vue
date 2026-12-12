@@ -203,6 +203,8 @@ import {
   SortBy,
 } from "@/components/view-controls";
 import { Filter, normalizeFilters } from "@/components/view-controls/filter";
+import { formatFilterValueKey } from "@/components/view-controls/filter/filter";
+import type { FormatFilterValue } from "@/components/view-controls/filter/filter";
 import { useScreenSize } from "@/composables/screen";
 import {
   currentView as headerView,
@@ -291,6 +293,8 @@ interface P {
     titleField?: string;
     /** The table's accessible name; defaults to the doctype. */
     title?: string;
+    /** How the filter UI shows a stored value, e.g. a status's portal label. */
+    formatFilterValue?: FormatFilterValue;
   };
 }
 
@@ -783,7 +787,7 @@ function onValueClick(e: MouseEvent, column, row, item, assignee?: string) {
     return;
   }
 
-  if (column.label == "Status" && options.value.doctype === "HD Ticket") {
+  if (column.key === "status" && options.value.doctype === "HD Ticket") {
     item = getStatus(item)?.label_agent;
   }
   const condition = cellCondition(column, item, { assignee });
@@ -895,6 +899,15 @@ const listViewData = reactive({
 });
 
 provide("listViewData", listViewData);
+
+// Read at call time: options is a computed (issue 179).
+provide(
+  formatFilterValueKey,
+  props.options.formatFilterValue
+    ? (field, value) =>
+        options.value.formatFilterValue?.(field, value) ?? String(value ?? "")
+    : undefined
+);
 
 provide("listViewActions", {
   applyFilters,
