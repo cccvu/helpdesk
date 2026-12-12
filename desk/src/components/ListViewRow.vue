@@ -16,7 +16,7 @@
         ? 'pointer-events-none'
         : isSelected
         ? 'cursor-pointer hover:bg-surface-gray-3'
-        : 'cursor-pointer hover:bg-surface-sidebar',
+        : 'cursor-pointer hover:bg-surface-gray-1',
     ]"
     :aria-disabled="row.disabled ? 'true' : undefined"
     @click="rowFallback"
