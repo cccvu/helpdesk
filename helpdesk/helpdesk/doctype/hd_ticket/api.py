@@ -605,6 +605,8 @@ def get_navigation_tickets(ticket: str, current_view: str | None = None):
     """
     Get a list of tickets to navigate
     """
+    if current_view and frappe.db.exists("HD View", current_view):
+        frappe.has_permission("HD View", "read", current_view, throw=True)
 
     filters = get_navigation_filters(ticket, current_view)
     order_by = get_navigation_order_by(current_view)

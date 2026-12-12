@@ -1071,3 +1071,14 @@ def add_received_message_as(user: str, ticket: str, content: str = "A reply"):
         )
     finally:
         frappe.set_user(previous)
+
+
+def get_list_as(user: str, doctype: str, **kwargs) -> list:
+    """frappe.get_list as `user`, which applies role permissions and the
+    doctype's permission query. Restores the previous user."""
+    previous = frappe.session.user
+    frappe.set_user(user)
+    try:
+        return frappe.get_list(doctype, **kwargs)
+    finally:
+        frappe.set_user(previous)
