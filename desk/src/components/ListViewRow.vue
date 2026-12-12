@@ -4,10 +4,13 @@
     link ([data-row-link]); that link's ::after stretches over the whole row
     (z-[1]), so the row surface is a real link. Controls ([data-row-control])
     and hover-only info ([data-row-peek]) sit above it (relative z-[2]).
+    Table roles: the root only groups the row and its divider (role none); the
+    grid is the row (issue 171).
   -->
   <div
     ref="rowEl"
     data-list-row
+    role="none"
     class="relative flex flex-col transition-colors duration-100 motion-reduce:transition-none [&:hover:not(:has([data-row-control]:hover))_[data-row-link]]:underline"
     :class="[
       roundedClass,
@@ -16,14 +19,16 @@
         ? 'pointer-events-none'
         : isSelected
         ? 'cursor-pointer hover:bg-surface-gray-3'
-        : 'cursor-pointer hover:bg-surface-sidebar',
+        : 'cursor-pointer hover:bg-surface-gray-1',
     ]"
-    :aria-disabled="row.disabled ? 'true' : undefined"
     @click="rowFallback"
     @auxclick="rowFallbackAux"
     @mousedown="preventPeekAutoscroll"
   >
     <div
+      role="row"
+      :aria-rowindex="rowIndex"
+      :aria-disabled="row.disabled ? 'true' : undefined"
       class="grid items-center gap-4 px-2"
       :class="{
         'cursor-not-allowed': row.disabled,
@@ -37,28 +42,31 @@
         ),
       }"
     >
-      <label
-        v-if="list.options.selectable"
-        data-row-control
-        class="relative z-[2] flex h-full w-fit cursor-pointer items-center pe-2"
-        @click="onCheckboxLabelClick"
-        @dblclick.stop
-      >
-        <Checkbox
-          :modelValue="isSelected"
-          :disabled="row.disabled"
-          class="cursor-pointer"
-        />
-        <span class="sr-only">{{ __("Select {0}", [titleLabel]) }}</span>
-      </label>
+      <div v-if="list.options.selectable" role="cell" class="h-full">
+        <label
+          data-row-control
+          class="relative z-[2] flex h-full w-fit cursor-pointer items-center pe-2"
+          @click="onCheckboxLabelClick"
+          @dblclick.stop
+        >
+          <Checkbox
+            :modelValue="isSelected"
+            :disabled="row.disabled"
+            class="cursor-pointer"
+          />
+          <span class="sr-only">{{ __("Select {0}", [titleLabel]) }}</span>
+        </label>
+      </div>
 
+      <!-- -m-1 p-1: room in the clip for a value's outer focus ring (issue 184). -->
       <div
         v-for="(column, i) in list.columns"
         :key="column.key"
+        role="cell"
         :class="[
           alignmentMap[column.align],
           i == 0 ? 'text-ink-gray-9' : 'text-ink-gray-7',
-          'overflow-x-hidden',
+          '-m-1 overflow-x-hidden p-1',
         ]"
       >
         <slot v-bind="{ idx: i, column, item: row[column.key], row }" />
@@ -67,6 +75,7 @@
 
     <div
       v-if="!isLastRow"
+      aria-hidden="true"
       class="h-px border-t"
       :class="
         roundedClass === 'rounded' || roundedClass?.includes?.('rounded-b')
@@ -82,7 +91,11 @@ import { __ } from "@/translation";
 import { Checkbox } from "frappe-ui";
 import { computed, inject, ref } from "vue";
 
-import { gridTemplateColumns, rowClickIntent } from "./listRowActions.js";
+import {
+  gridTemplateColumns,
+  openRowLink,
+  rowClickIntent,
+} from "./listRowActions.js";
 
 const alignmentMap: Record<string, string> = {
   left: "justify-start",
@@ -101,6 +114,11 @@ const props = defineProps({
   titleLabel: {
     type: String,
     default: "",
+  },
+  /** aria-rowindex: 1-based among all the list's rows; the header is 1. */
+  rowIndex: {
+    type: Number,
+    default: undefined,
   },
 });
 
@@ -124,11 +142,7 @@ function rowFallback(e: MouseEvent) {
   )
     return;
   const link = rowEl.value?.querySelector<HTMLElement>("[data-row-link]");
-  if (!link) return;
-  const intent = rowClickIntent(e);
-  if (intent === "open") link.click();
-  else if (intent === "new-tab" && link instanceof HTMLAnchorElement)
-    window.open(link.href, "_blank", "noopener");
+  openRowLink(link, rowClickIntent(e));
 }
 
 function rowFallbackAux(e: MouseEvent) {

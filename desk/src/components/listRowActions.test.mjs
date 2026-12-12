@@ -7,15 +7,24 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  FILTER_BUTTON_CLASS,
   FILTER_TYPES,
+  ROW_PEEK_ATTRS,
+  assigneeFilter,
   cellAction,
   cellCondition,
+  escapeLike,
   gridTemplateColumns,
   isEmptyValue,
+  likeContainsValue,
+  newRowsTracker,
+  openRowLink,
   parseAssignees,
+  phoneColumns,
   resolveTitleKey,
+  rowCellActions,
   rowClickIntent,
-  trimSelections,
+  staleSelections,
   valueClickIntent,
 } from "./listRowActions.js";
 
@@ -228,16 +237,16 @@ describe("cellCondition", () => {
     assert.deepEqual(cellCondition(avatar, value, { assignee: "b@x" }), [
       "_assign",
       "LIKE",
-      "%b@x%",
+      '%"b@x"%',
     ]);
     assert.deepEqual(
       cellCondition(avatar, [{ name: "a@x" }], { assignee: "a@x" }),
-      ["_assign", "LIKE", "%a@x%"]
+      ["_assign", "LIKE", '%"a@x"%']
     );
     assert.deepEqual(cellCondition(avatar, ["a@x"], { assignee: "a@x" }), [
       "_assign",
       "LIKE",
-      "%a@x%",
+      '%"a@x"%',
     ]);
   });
 
@@ -250,7 +259,7 @@ describe("cellCondition", () => {
     assert.deepEqual(cellCondition(avatar, value, { assignee: "a@x" }), [
       "_assign",
       "LIKE",
-      "%a@x%",
+      '%"a@x"%',
     ]);
   });
 
@@ -273,26 +282,47 @@ describe("valueClickIntent", () => {
     ["ctrl+alt", { ctrlKey: true, altKey: true }],
   ];
   const POINTERS = ["touch", "mouse", "pen", undefined];
+  // The interaction spec, written out: [button, modifiers, intent for each
+  // of POINTERS].
+  const EXPECTED = [
+    [0, "none", ["open", "filter", "filter", "filter"]],
+    [0, "meta", ["open", "new-tab", "new-tab", "new-tab"]],
+    [0, "ctrl", ["open", "new-tab", "new-tab", "new-tab"]],
+    [0, "shift", ["open", "ignore", "ignore", "ignore"]],
+    [0, "alt", ["open", "ignore", "ignore", "ignore"]],
+    [0, "meta+shift", ["open", "new-tab", "new-tab", "new-tab"]],
+    [0, "ctrl+alt", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "none", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "meta", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "ctrl", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "shift", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "alt", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "meta+shift", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "ctrl+alt", ["open", "new-tab", "new-tab", "new-tab"]],
+    [2, "none", ["open", "ignore", "ignore", "ignore"]],
+    [2, "meta", ["open", "ignore", "ignore", "ignore"]],
+    [2, "ctrl", ["open", "ignore", "ignore", "ignore"]],
+    [2, "shift", ["open", "ignore", "ignore", "ignore"]],
+    [2, "alt", ["open", "ignore", "ignore", "ignore"]],
+    [2, "meta+shift", ["open", "ignore", "ignore", "ignore"]],
+    [2, "ctrl+alt", ["open", "ignore", "ignore", "ignore"]],
+  ];
 
-  /** @returns {string} the expected intent, from the interaction spec */
-  function expected(button, mods, pointer) {
-    if (pointer === "touch") return "open";
-    if (button === 1) return "new-tab";
-    if (button !== 0) return "ignore";
-    if (mods.metaKey || mods.ctrlKey) return "new-tab";
-    if (mods.shiftKey || mods.altKey) return "ignore";
-    return "filter";
-  }
+  test("the table covers every button and modifier", () => {
+    assert.equal(EXPECTED.length, 3 * MODIFIERS.length);
+  });
 
-  for (const button of [0, 1, 2]) {
-    for (const [label, mods] of MODIFIERS) {
-      for (const pointer of POINTERS) {
-        const want = expected(button, mods, pointer);
-        test(`button ${button}, ${label}, ${pointer} → ${want}`, () => {
-          assert.equal(valueClickIntent({ button, ...mods }, pointer), want);
-        });
-      }
-    }
+  const mods = Object.fromEntries(MODIFIERS);
+  for (const [button, label, intents] of EXPECTED) {
+    POINTERS.forEach((pointer, i) => {
+      const want = intents[i];
+      test(`button ${button}, ${label}, ${pointer} → ${want}`, () => {
+        assert.equal(
+          valueClickIntent({ button, ...mods[label] }, pointer),
+          want
+        );
+      });
+    });
   }
 
   test("spot checks of the spec", () => {
@@ -336,7 +366,7 @@ describe("rowClickIntent", () => {
   }
 });
 
-describe("trimSelections", () => {
+describe("staleSelections", () => {
   const flat = [{ name: "1" }, { name: "2" }, { name: "3" }];
   const grouped = [
     { group: { label: "Draft" }, rows: [{ name: "1" }, { name: "2" }] },
@@ -349,38 +379,38 @@ describe("trimSelections", () => {
     ["grouped", grouped],
   ]) {
     test(`${label}: names no longer in the rows`, () => {
-      assert.deepEqual(trimSelections(new Set(["2", "5", "4"]), rows), [
+      assert.deepEqual(staleSelections(new Set(["2", "5", "4"]), rows), [
         "5",
         "4",
       ]);
     });
     test(`${label}: nothing when every selection is shown`, () => {
-      assert.deepEqual(trimSelections(new Set(["1", "3"]), rows), []);
+      assert.deepEqual(staleSelections(new Set(["1", "3"]), rows), []);
     });
     test(`${label}: empty selection`, () => {
-      assert.deepEqual(trimSelections(new Set(), rows), []);
+      assert.deepEqual(staleSelections(new Set(), rows), []);
     });
   }
 
   test("no rows: every selection", () => {
-    assert.deepEqual(trimSelections(new Set(["1", "2"]), []), ["1", "2"]);
+    assert.deepEqual(staleSelections(new Set(["1", "2"]), []), ["1", "2"]);
   });
 
   test("an array selection works too", () => {
-    assert.deepEqual(trimSelections(["1", "9"], flat), ["9"]);
+    assert.deepEqual(staleSelections(["1", "9"], flat), ["9"]);
   });
 
   test("a custom row key", () => {
     const rows = [{ id: "a" }, { id: "b" }];
-    assert.deepEqual(trimSelections(new Set(["a", "c"]), rows, "id"), ["c"]);
+    assert.deepEqual(staleSelections(new Set(["a", "c"]), rows, "id"), ["c"]);
     assert.deepEqual(
-      trimSelections(new Set(["a", "c"]), [{ group: "g", rows }], "id"),
+      staleSelections(new Set(["a", "c"]), [{ group: "g", rows }], "id"),
       ["c"]
     );
   });
 
   test("names are compared exactly", () => {
-    assert.deepEqual(trimSelections(new Set(["1"]), [{ name: 1 }]), ["1"]);
+    assert.deepEqual(staleSelections(new Set(["1"]), [{ name: 1 }]), ["1"]);
   });
 });
 
@@ -429,5 +459,404 @@ describe("gridTemplateColumns", () => {
       gridTemplateColumns([{ width: 2 }, { width: "8rem" }, {}], false),
       "2fr 8rem 1fr"
     );
+  });
+});
+
+describe("rowCellActions", () => {
+  const columns = [
+    { key: "subject", type: "Data" },
+    { key: "status", type: "Select" },
+    { key: "_assign", type: "MultipleAvatar" },
+    { key: "modified", type: "Datetime" },
+  ];
+  const opts = { titleKey: "subject", inlineFilters: true };
+
+  test("one action per column, as cellAction gives it", () => {
+    const row = { subject: "Hi", status: "Open", _assign: '["a@x"]' };
+    assert.deepEqual(rowCellActions(columns, row, opts), {
+      subject: "title",
+      status: "filter",
+      _assign: "filter",
+      modified: "none",
+    });
+  });
+
+  test("empty values and inline filters off", () => {
+    const row = { subject: "", status: "", _assign: "[]" };
+    assert.deepEqual(rowCellActions(columns, row, opts), {
+      subject: "title",
+      status: "none",
+      _assign: "none",
+      modified: "none",
+    });
+    assert.deepEqual(
+      rowCellActions(
+        columns,
+        { status: "Open" },
+        { ...opts, inlineFilters: false }
+      ),
+      { subject: "title", status: "none", _assign: "none", modified: "none" }
+    );
+  });
+});
+
+describe("ROW_PEEK_ATTRS and FILTER_BUTTON_CLASS", () => {
+  test("peek attrs: the marker the row fallback reads, above the row link", () => {
+    assert.deepEqual(
+      { ...ROW_PEEK_ATTRS },
+      {
+        "data-row-peek": "",
+        class: "relative z-[2]",
+      }
+    );
+    assert.ok(Object.isFrozen(ROW_PEEK_ATTRS));
+  });
+
+  const classes = new Set(FILTER_BUTTON_CLASS.split(/\s+/));
+  test("the filter pill sits above the row link", () => {
+    for (const c of ["relative", "z-[2]"]) assert.ok(classes.has(c), c);
+  });
+  test("its hover still shows on a selected row's gray-3 hover", () => {
+    assert.ok(classes.has("hover:bg-surface-gray-4"));
+    assert.ok(classes.has("active:bg-surface-gray-5"));
+    assert.ok(!classes.has("hover:bg-surface-gray-3"));
+  });
+  test("its focus ring is outside the text", () => {
+    assert.ok(classes.has("focus-visible:ring-2"));
+    assert.ok(classes.has("focus-visible:ring-offset-1"));
+    assert.ok(![...classes].some((c) => c.includes("ring-inset")));
+  });
+});
+
+describe("openRowLink", () => {
+  function fakeLink(href) {
+    const link = {
+      clicks: 0,
+      click() {
+        link.clicks += 1;
+      },
+    };
+    if (href !== undefined) link.href = href;
+    return link;
+  }
+  function recorder() {
+    const calls = [];
+    return { calls, open: (...args) => calls.push(args) };
+  }
+
+  test("open clicks the link, anchor or button", () => {
+    for (const href of ["http://x/t/1", undefined]) {
+      const link = fakeLink(href);
+      const r = recorder();
+      assert.equal(openRowLink(link, "open", r.open), true);
+      assert.equal(link.clicks, 1);
+      assert.deepEqual(r.calls, []);
+    }
+  });
+
+  test("new-tab opens an anchor's href, without opener", () => {
+    const link = fakeLink("http://x/t/1");
+    const r = recorder();
+    assert.equal(openRowLink(link, "new-tab", r.open), true);
+    assert.deepEqual(r.calls, [["http://x/t/1", "_blank", "noopener"]]);
+    assert.equal(link.clicks, 0);
+  });
+
+  test("new-tab on a button link (no URL) does nothing", () => {
+    for (const href of [undefined, ""]) {
+      const link = fakeLink(href);
+      const r = recorder();
+      assert.equal(openRowLink(link, "new-tab", r.open), false);
+      assert.deepEqual(r.calls, []);
+      assert.equal(link.clicks, 0);
+    }
+  });
+
+  test("other intents and a missing link do nothing", () => {
+    for (const intent of ["ignore", "filter", undefined]) {
+      const link = fakeLink("http://x/t/1");
+      const r = recorder();
+      assert.equal(openRowLink(link, intent, r.open), false);
+      assert.equal(link.clicks, 0);
+      assert.deepEqual(r.calls, []);
+    }
+    for (const link of [null, undefined]) {
+      assert.equal(
+        openRowLink(link, "open", () => assert.fail()),
+        false
+      );
+      assert.equal(
+        openRowLink(link, "new-tab", () => assert.fail()),
+        false
+      );
+    }
+  });
+});
+
+describe("phoneColumns", () => {
+  const cases = [
+    // [title width, expected]
+    ["25rem", "min(25rem, 55vw)"],
+    ["120px", "min(120px, 55vw)"],
+    [2, "55vw"],
+    [undefined, "55vw"],
+    ["", "55vw"],
+    ["auto", "55vw"],
+  ];
+  for (const [width, want] of cases) {
+    test(`subject ${JSON.stringify(width)} → ${want}`, () => {
+      const out = phoneColumns([{ key: "subject", width }]);
+      assert.equal(out[0].width, want);
+    });
+  }
+
+  test("an auto ID is 5rem; any other ID width is kept", () => {
+    assert.equal(
+      phoneColumns([{ key: "name", width: "auto" }])[0].width,
+      "5rem"
+    );
+    assert.equal(
+      phoneColumns([{ key: "name", width: "7rem" }])[0].width,
+      "7rem"
+    );
+    assert.equal(phoneColumns([{ key: "name", width: 1 }])[0].width, 1);
+    assert.equal(phoneColumns([{ key: "name" }])[0].width, undefined);
+  });
+
+  test("other columns are the same objects; the input is not changed", () => {
+    const columns = [
+      { key: "name", width: "auto", label: "ID" },
+      { key: "subject", width: "25rem", label: "Subject" },
+      { key: "status", width: "8rem" },
+      { key: "_assign", width: "auto" },
+    ];
+    const before = JSON.stringify(columns);
+    const out = phoneColumns(columns);
+    assert.equal(JSON.stringify(columns), before);
+    assert.deepEqual(out, [
+      { key: "name", width: "5rem", label: "ID" },
+      { key: "subject", width: "min(25rem, 55vw)", label: "Subject" },
+      { key: "status", width: "8rem" },
+      { key: "_assign", width: "auto" },
+    ]);
+    assert.equal(out[2], columns[2]);
+    assert.equal(out[3], columns[3]);
+    assert.notEqual(out[0], columns[0]);
+  });
+
+  test("custom title and ID keys", () => {
+    const out = phoneColumns(
+      [
+        { key: "title", width: "30rem" },
+        { key: "subject", width: "25rem" },
+        { key: "id", width: "auto" },
+      ],
+      { titleKey: "title", idKey: "id" }
+    );
+    assert.deepEqual(
+      out.map((c) => c.width),
+      ["min(30rem, 55vw)", "25rem", "5rem"]
+    );
+  });
+
+  test("no columns", () => {
+    assert.deepEqual(phoneColumns([]), []);
+  });
+});
+
+describe("assigneeFilter, escapeLike and likeContainsValue", () => {
+  const ESCAPES = [
+    ["a@x.org", "a@x.org"],
+    ["e5_a@x.org", "e5\\_a@x.org"],
+    ["100%@x", "100\\%@x"],
+    ["back\\slash@x", "back\\\\slash@x"],
+    ["_%\\", "\\_\\%\\\\"],
+    ["\\_", "\\\\\\_"],
+    ["", ""],
+  ];
+  for (const [raw, escaped] of ESCAPES) {
+    test(`escapeLike ${JSON.stringify(raw)} → ${JSON.stringify(escaped)}`, () => {
+      assert.equal(escapeLike(raw), escaped);
+    });
+  }
+
+  test("an exact, quoted and escaped LIKE on _assign", () => {
+    assert.deepEqual(assigneeFilter("a@x.org"), [
+      "_assign",
+      "like",
+      '%"a@x.org"%',
+    ]);
+    assert.deepEqual(assigneeFilter("e5_a@x.org"), [
+      "_assign",
+      "like",
+      '%"e5\\_a@x.org"%',
+    ]);
+  });
+
+  test("round trip: likeContainsValue gives back the email", () => {
+    for (const [raw] of ESCAPES) {
+      assert.equal(likeContainsValue(assigneeFilter(raw)[2]), raw);
+    }
+    assert.equal(likeContainsValue('%"a"b@x"%'), 'a"b@x');
+  });
+
+  test("cellCondition uses the same pattern", () => {
+    const column = { key: "_assign", type: "MultipleAvatar" };
+    assert.deepEqual(
+      cellCondition(column, '["e5_a@x.org"]', { assignee: "e5_a@x.org" }),
+      ["_assign", "LIKE", '%"e5\\_a@x.org"%']
+    );
+  });
+
+  const NOT_PATTERNS = [
+    "%a@x%",
+    "a@x",
+    '"a@x"',
+    '%"a@x"',
+    '"a@x"%',
+    '%""',
+    '%"%',
+    "",
+    null,
+    undefined,
+    42,
+    ['%"a"%'],
+  ];
+  for (const p of NOT_PATTERNS) {
+    test(`likeContainsValue ${JSON.stringify(p)} → null`, () => {
+      assert.equal(likeContainsValue(p), null);
+    });
+  }
+
+  test("likeContainsValue of an empty quoted value", () => {
+    assert.equal(likeContainsValue('%""%'), "");
+  });
+
+  test("a lone or unknown escape is kept", () => {
+    assert.equal(likeContainsValue('%"a\\b"%'), "a\\b");
+    assert.equal(likeContainsValue('%"a\\"%'), "a\\");
+  });
+});
+
+describe("newRowsTracker", () => {
+  test("starts empty and idle", () => {
+    const t = newRowsTracker();
+    assert.equal(t.count, 0);
+    assert.equal(t.reloading, false);
+  });
+
+  test("events count while idle; a reload clears them", () => {
+    const t = newRowsTracker();
+    t.event();
+    t.event();
+    assert.equal(t.count, 2);
+    assert.equal(t.startReload(), true);
+    assert.equal(t.reloading, true);
+    assert.equal(t.count, 2, "the pill keeps its count while loading");
+    assert.equal(t.reloadSucceeded(), false);
+    assert.equal(t.count, 0);
+    assert.equal(t.reloading, false);
+  });
+
+  test("an event during an in-flight reload survives its success", () => {
+    const t = newRowsTracker();
+    t.event();
+    t.startReload();
+    t.event();
+    assert.equal(t.count, 2);
+    assert.equal(t.reloadSucceeded(), true, "one more reload is wanted");
+    assert.equal(t.count, 1);
+  });
+
+  test("a failed reload keeps the count, events during it included", () => {
+    const t = newRowsTracker();
+    t.event();
+    t.event();
+    t.event();
+    t.startReload();
+    assert.equal(t.reloadFailed(), false);
+    assert.equal(t.count, 3);
+    assert.equal(t.reloading, false);
+
+    t.startReload();
+    t.event();
+    assert.equal(t.reloadFailed(), true);
+    assert.equal(t.count, 4);
+  });
+
+  test("a burst during a reload coalesces into exactly one follow-up", () => {
+    const t = newRowsTracker();
+    t.event();
+    assert.equal(t.startReload(), true);
+    for (let i = 0; i < 10; i++) {
+      t.event();
+      assert.equal(t.startReload(), false, "no second request in flight");
+    }
+    assert.equal(t.count, 11);
+    assert.equal(t.reloadSucceeded(), true);
+    assert.equal(t.count, 10);
+    // The one follow-up.
+    assert.equal(t.startReload(), true);
+    assert.equal(t.reloadSucceeded(), false, "nothing more after it");
+    assert.equal(t.count, 0);
+  });
+
+  test("a reload asked for while one is in flight runs once after it", () => {
+    const t = newRowsTracker();
+    t.startReload();
+    assert.equal(t.startReload(), false);
+    assert.equal(t.startReload(), false);
+    assert.equal(t.reloadSucceeded(), true);
+    assert.equal(t.startReload(), true);
+    assert.equal(t.reloadSucceeded(), false);
+  });
+
+  test("the count is unknown after a reconnect, until a reload succeeds", () => {
+    const t = newRowsTracker();
+    t.event();
+    t.reconnect();
+    assert.equal(t.count, null);
+    t.event();
+    assert.equal(t.count, null);
+    t.startReload();
+    assert.equal(t.reloadFailed(), false);
+    assert.equal(t.count, null, "a failure keeps it unknown");
+    t.startReload();
+    assert.equal(t.reloadSucceeded(), false);
+    assert.equal(t.count, 0);
+  });
+
+  test("a reconnect during a reload stays unknown after its success", () => {
+    const t = newRowsTracker();
+    t.startReload();
+    t.reconnect();
+    assert.equal(t.count, null);
+    assert.equal(t.reloadSucceeded(), true);
+    assert.equal(t.count, null);
+  });
+
+  test("a reconnect before a reload starts is cleared by its success", () => {
+    const t = newRowsTracker();
+    t.reconnect();
+    t.startReload();
+    t.event();
+    assert.equal(t.reloadSucceeded(), true);
+    assert.equal(t.count, 1);
+  });
+
+  test("a settle with no reload in flight is a no-op", () => {
+    const t = newRowsTracker();
+    t.event();
+    assert.equal(t.reloadSucceeded(), false);
+    assert.equal(t.reloadFailed(), false);
+    assert.equal(t.count, 1);
+  });
+
+  test("trackers are independent", () => {
+    const a = newRowsTracker();
+    const b = newRowsTracker();
+    a.event();
+    assert.equal(a.count, 1);
+    assert.equal(b.count, 0);
   });
 });
