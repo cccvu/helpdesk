@@ -93,8 +93,11 @@ class TestListGroupBy(FrappeTestCase):
 
     def test_link_group_labels_fall_back_to_the_value(self):
         # the title is looked up for shared documents only; an unshared one and an
-        # empty title both fall back to the value (patched: shares don't give the
-        # user doctype-level select)
+        # empty title both fall back to the value (the title field is patched, so
+        # only the fallback is tested). Rolled back: a share of any category gives
+        # the user doctype-level select, which later tests rely on not having.
+        frappe.db.savepoint("link_group_fallback")
+        self.addCleanup(frappe.db.rollback, save_point="link_group_fallback")
         frappe.set_user("Administrator")
         unshared = frappe.new_doc(
             "HD Article Category", category_name="Unshared group"
@@ -198,29 +201,17 @@ class TestListGroupBy(FrappeTestCase):
 
     def test_link_title_field_is_none_for_single_child_and_virtual_doctypes(self):
         # the guard runs before the permission checks, so a doctype that opts in
-        # to titles still gets None; the plain meta is the control
-        def meta(**flags):
-            return frappe._dict(
-                {
-                    "show_title_field_in_link": 1,
-                    "title_field": "category_name",
-                    "issingle": 0,
-                    "istable": 0,
-                    "is_virtual": 0,
-                    **flags,
-                }
-            )
-
-        with mock.patch.object(frappe, "get_meta", return_value=meta()):
-            self.assertEqual(
-                doc.get_link_title_field("HD Article Category"), "category_name"
-            )
+        # to titles still gets None; the unpatched meta is the control. The flag
+        # is set on the real (cached) meta, so Frappe's own checks still see its
+        # permissions.
+        meta = frappe.get_meta("HD Article Category")
+        self.assertEqual(
+            doc.get_link_title_field("HD Article Category"), "category_name"
+        )
         for flag in ("issingle", "istable", "is_virtual"):
-            with self.subTest(flag=flag):
-                with mock.patch.object(
-                    frappe, "get_meta", return_value=meta(**{flag: 1})
-                ):
-                    self.assertIsNone(doc.get_link_title_field("HD Article Category"))
+            with self.subTest(flag=flag), mock.patch.object(meta, flag, 1):
+                self.assertIs(frappe.get_meta("HD Article Category"), meta)
+                self.assertIsNone(doc.get_link_title_field("HD Article Category"))
 
     def test_default_contact_rows_stay_unchanged(self):
         expected = list(contact_default_rows)
