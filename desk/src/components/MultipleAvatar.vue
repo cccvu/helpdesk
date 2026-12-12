@@ -11,33 +11,32 @@
     :class="filterable ? 'relative z-[2] w-fit max-w-full' : 'cursor-pointer'"
   >
     <template v-if="_avatars?.length == 1">
-      <Tooltip v-if="filterable" :text="filterName(_avatars[0])">
-        <button
-          type="button"
-          data-row-control
-          :class="FILTER_BUTTON_CLASS"
-          class="gap-2 text-base"
+      <!-- A native title equal to the name, so it isn't read twice (issue 184). -->
+      <button
+        v-if="filterable"
+        type="button"
+        data-row-control
+        :class="FILTER_BUTTON_CLASS"
+        class="gap-2 text-base"
+        :data-name="_avatars[0].name"
+        :aria-label="filterName(_avatars[0])"
+        :title="filterName(_avatars[0])"
+        @mousedown.middle.prevent
+        @click="(e) => emit('filter', _avatars[0].name, e)"
+        @auxclick="(e) => e.button === 1 && emit('filter', _avatars[0].name, e)"
+      >
+        <Avatar
+          class="user-avatar"
+          shape="circle"
+          :image="_avatars[0].image"
+          :label="_avatars[0].label"
+          size="sm"
           :data-name="_avatars[0].name"
-          :aria-label="filterName(_avatars[0])"
-          @mousedown.middle.prevent
-          @click="(e) => emit('filter', _avatars[0].name, e)"
-          @auxclick="
-            (e) => e.button === 1 && emit('filter', _avatars[0].name, e)
-          "
-        >
-          <Avatar
-            class="user-avatar"
-            shape="circle"
-            :image="_avatars[0].image"
-            :label="_avatars[0].label"
-            size="sm"
-            :data-name="_avatars[0].name"
-          />
-          <span class="min-w-0 truncate" v-if="!hideName">
-            {{ _avatars[0].label }}
-          </span>
-        </button>
-      </Tooltip>
+        />
+        <span class="min-w-0 truncate" v-if="!hideName">
+          {{ _avatars[0].label }}
+        </span>
+      </button>
       <div
         v-else
         class="flex min-w-0 items-center gap-2 text-base line-clamp-1"
@@ -59,30 +58,27 @@
     </template>
     <template v-else>
       <template v-if="filterable">
-        <Tooltip
+        <button
           v-for="avatar in visibleAvatars"
           :key="avatar.name"
-          :text="filterName(avatar)"
+          type="button"
+          data-row-control
+          class="user-avatar relative -me-1.5 shrink-0 rounded-full transition hover:z-20 hover:scale-110 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
+          :data-name="avatar.name"
+          :aria-label="filterName(avatar)"
+          :title="filterName(avatar)"
+          @mousedown.middle.prevent
+          @click="(e) => emit('filter', avatar.name, e)"
+          @auxclick="(e) => e.button === 1 && emit('filter', avatar.name, e)"
         >
-          <button
-            type="button"
-            data-row-control
-            class="user-avatar relative -me-1.5 shrink-0 rounded-full transition hover:z-20 hover:scale-110 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-5"
-            :data-name="avatar.name"
-            :aria-label="filterName(avatar)"
-            @mousedown.middle.prevent
-            @click="(e) => emit('filter', avatar.name, e)"
-            @auxclick="(e) => e.button === 1 && emit('filter', avatar.name, e)"
-          >
-            <Avatar
-              class="ring-2 ring-[var(--surface-base)]"
-              shape="circle"
-              :image="avatar.image"
-              :label="avatar.label"
-              :size="size"
-            />
-          </button>
-        </Tooltip>
+          <Avatar
+            class="ring-2 ring-[var(--surface-base)]"
+            shape="circle"
+            :image="avatar.image"
+            :label="avatar.label"
+            :size="size"
+          />
+        </button>
       </template>
       <template v-else>
         <Tooltip

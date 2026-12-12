@@ -84,12 +84,13 @@
         class="list-rows"
       >
         <ListRowItem :item="item" :column="column" :row="row">
-          <template v-if="cellActionOf(column, item) === 'title'">
+          <template v-if="cellActionOf(column, row) === 'title'">
             <RouterLink
               v-if="options.rowRoute?.name"
               data-row-link
               :to="rowRoute(row)"
               :class="TITLE_LINK_CLASS"
+              @mouseenter="titleIfTruncated"
             >
               <component :is="listCell(column, row, item, idx)" />
             </RouterLink>
@@ -98,6 +99,7 @@
               type="button"
               data-row-link
               :class="TITLE_LINK_CLASS"
+              @mouseenter="titleIfTruncated"
               @click="emit('rowClick', row.name)"
             >
               <component :is="listCell(column, row, item, idx)" />
@@ -105,7 +107,7 @@
           </template>
           <MultipleAvatar
             v-else-if="
-              cellActionOf(column, item) === 'filter' &&
+              cellActionOf(column, row) === 'filter' &&
               column.type === 'MultipleAvatar'
             "
             filterable
@@ -115,30 +117,27 @@
             @pointerdown.capture="onValuePointerDown"
             @filter="(name, e) => onValueClick(e, column, row, item, name)"
           />
-          <Tooltip
-            v-else-if="cellActionOf(column, item) === 'filter'"
-            :text="__('Filter by {0}', [__(column.label)])"
+          <button
+            v-else-if="cellActionOf(column, row) === 'filter'"
+            type="button"
+            data-row-control
+            data-list-filter
+            :class="FILTER_BUTTON_CLASS"
+            @mouseenter="titleFromName"
+            @pointerdown="onValuePointerDown"
+            @mousedown.middle.prevent
+            @click="(e) => onValueClick(e, column, row, item)"
+            @auxclick="
+              (e) => e.button === 1 && onValueClick(e, column, row, item)
+            "
           >
-            <button
-              type="button"
-              data-row-control
-              data-list-filter
-              :class="FILTER_BUTTON_CLASS"
-              @pointerdown="onValuePointerDown"
-              @mousedown.middle.prevent
-              @click="(e) => onValueClick(e, column, row, item)"
-              @auxclick="
-                (e) => e.button === 1 && onValueClick(e, column, row, item)
-              "
-            >
-              <span class="sr-only">
-                {{ __("Filter by {0}:", [__(column.label)]) }}
-              </span>
-              <span data-value class="flex min-w-0 truncate">
-                <component :is="listCell(column, row, item, idx)" />
-              </span>
-            </button>
-          </Tooltip>
+            <span class="sr-only">
+              {{ __("Filter by {0}:", [__(column.label)]) }}
+            </span>
+            <span data-value class="flex min-w-0 truncate">
+              <component :is="listCell(column, row, item, idx)" />
+            </span>
+          </button>
           <component v-else :is="listCell(column, row, item, idx)" />
         </ListRowItem>
       </ListRows>
@@ -215,7 +214,12 @@ import { globalStore } from "@/stores/globalStore";
 import { useUserStore } from "@/stores/user";
 import { capture } from "@/telemetry";
 import { View, ViewType } from "@/types";
-import { formatTimeShort, getIcon } from "@/utils";
+import {
+  dateFormat,
+  dateTooltipFormat,
+  formatTimeShort,
+  getIcon,
+} from "@/utils";
 import { useMediaQuery, useStorage } from "@vueuse/core";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
 import { __ } from "@/translation";
@@ -229,7 +233,6 @@ import {
   ListSelectBanner,
   ListView,
   LoadingIndicator,
-  Tooltip,
   dayjs,
   toast,
 } from "frappe-ui";
@@ -250,11 +253,12 @@ import { useRoute, useRouter } from "vue-router";
 
 import EmptyState from "./EmptyState.vue";
 import {
-  cellAction,
   cellCondition,
   FILTER_BUTTON_CLASS,
+  openRowLink,
   resolveTitleKey,
   ROW_PEEK_ATTRS,
+  rowCellActions,
   staleSelections,
   valueClickIntent,
 } from "./listRowActions.js";
@@ -651,10 +655,16 @@ function listCell(column: any, row: any, item: any, idx: number) {
     });
   }
   if (column.type === "Datetime") {
-    return h("span", {
-      class: "text-p-xs",
-      textContent: formatTimeShort(item),
-    });
+    // A text-wide peek: the stretched row link covers the cell, so only an
+    // element above it shows its title (issue 180).
+    return h(
+      "span",
+      mergeProps(ROW_PEEK_ATTRS, {
+        class: "w-fit text-p-xs",
+        title: dateFormat(item, dateTooltipFormat) || undefined,
+        textContent: formatTimeShort(item),
+      })
+    );
   }
   if (column.type === "MultipleAvatar") {
     // data-row-peek: above the row link, so the names' tooltips open on hover;
@@ -693,11 +703,49 @@ const titleKey = computed(() =>
 // Values filter only where a pointer can hover; a tap anywhere opens the row.
 const inlineFilters = useMediaQuery("(hover: hover) and (pointer: fine)");
 
-function cellActionOf(column, item) {
-  return cellAction(column, item, {
+// Each row's cell actions, computed once per row (rows are new objects on
+// every load); a new memo when the columns, title or pointer change (issue 184).
+const rowActions = computed(() => {
+  const opts = {
     titleKey: titleKey.value,
     inlineFilters: inlineFilters.value,
-  });
+  };
+  const cols = columns.value;
+  const memo = new WeakMap<object, Record<string, string>>();
+  return (row: object): Record<string, string> => {
+    let actions = memo.get(row);
+    if (!actions) {
+      actions = rowCellActions(cols, row, opts);
+      memo.set(row, actions);
+    }
+    return actions;
+  };
+});
+
+function cellActionOf(column, row) {
+  return rowActions.value(row)[column.key] ?? "none";
+}
+
+/** A title only while the text is cut off, so a short one isn't read twice. */
+function titleIfTruncated(e: MouseEvent) {
+  const el = e.currentTarget as HTMLElement;
+  const cut = [el, ...el.querySelectorAll<HTMLElement>("*")].some(
+    (n) =>
+      !n.classList.contains("sr-only") &&
+      n.clientWidth > 0 &&
+      n.scrollWidth > n.clientWidth
+  );
+  if (cut) titleFromName(e);
+  else el.removeAttribute("title");
+}
+
+/**
+ * title = the accessible name (its text), so it shows the full value without
+ * being read twice; one native title, not a Tooltip per value (issue 184).
+ */
+function titleFromName(e: MouseEvent) {
+  const el = e.currentTarget as HTMLElement;
+  el.title = (el.textContent || "").replace(/\s+/g, " ").trim();
 }
 
 function rowRoute(row) {
@@ -730,17 +778,10 @@ function onValueClick(e: MouseEvent, column, row, item, assignee?: string) {
   const link = button
     ?.closest("[data-list-row]")
     ?.querySelector<HTMLElement>("[data-row-link]");
-  if (intent === "open") {
-    link?.click();
+  if (intent !== "filter") {
+    openRowLink(link, intent);
     return;
   }
-  if (intent === "new-tab") {
-    if (link instanceof HTMLAnchorElement) {
-      window.open(link.href, "_blank", "noopener");
-    }
-    return;
-  }
-  if (intent !== "filter") return;
 
   if (column.label == "Status" && options.value.doctype === "HD Ticket") {
     item = getStatus(item)?.label_agent;
