@@ -102,8 +102,8 @@
       </template>
       <Tooltip v-if="overflowCount" :text="overflowNames">
         <div
-          :data-row-peek="filterable ? '' : undefined"
-          class="relative z-10 -me-1.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-gray-3 text-xs text-ink-gray-7 ring-2 ring-[var(--surface-base)]"
+          v-bind="ROW_PEEK_ATTRS"
+          class="-me-1.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-gray-3 text-xs text-ink-gray-7 ring-2 ring-[var(--surface-base)]"
         >
           +{{ overflowCount }}
         </div>
@@ -117,10 +117,7 @@ import { __ } from "@/translation";
 import { Avatar, Tooltip } from "frappe-ui";
 import { computed } from "vue";
 
-// The list's value-filter button look (ListViewBuilder), for the one-avatar
-// button that also shows the name.
-const FILTER_BUTTON_CLASS =
-  "inline-flex min-w-0 max-w-full items-center rounded px-1 text-start hover:bg-surface-gray-3 hover:text-ink-gray-9 active:bg-surface-gray-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-5";
+import { FILTER_BUTTON_CLASS, ROW_PEEK_ATTRS } from "./listRowActions.js";
 
 const props = defineProps({
   avatars: {

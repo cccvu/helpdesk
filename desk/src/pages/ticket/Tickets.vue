@@ -64,6 +64,7 @@ import BulkAssignModal from "@/components/ticket-agent/BulkAssignModal.vue";
 import BulkEditModal from "@/components/ticket-agent/BulkEditModal.vue";
 import BulkReplyModal from "@/components/ticket-agent/BulkReplyModal.vue";
 import ExportModal from "@/components/ticket/ExportModal.vue";
+import { ROW_PEEK_ATTRS } from "@/components/listRowActions.js";
 import ViewBreadcrumbs from "@/components/ViewBreadcrumbs.vue";
 import { normalizeFilters } from "@/components/view-controls/filter";
 import ViewModal from "@/components/ViewModal.vue";
@@ -75,7 +76,15 @@ import { __ } from "@/translation";
 import { View } from "@/types";
 import { isCustomerPortal, shortDuration } from "@/utils";
 import { Badge, dayjsLocal, Tooltip, usePageMeta } from "frappe-ui";
-import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
+import {
+  computed,
+  h,
+  mergeProps,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 const router = useRouter();
@@ -256,11 +265,11 @@ function handleResponseByField(row: any, item: string) {
     {
       text: dayjsLocal(item).format("LLLL z"),
     },
-    // data-row-peek: above the row link, so the tooltip opens on hover;
-    // a click still opens the ticket through the row fallback.
+    // A peek: above the row link, so the tooltip opens on hover; a click
+    // still opens the ticket through the row fallback.
     h(
       "span",
-      { "data-row-peek": "", class: "relative z-[2] inline-flex" },
+      mergeProps(ROW_PEEK_ATTRS, { class: "inline-flex" }),
       h(Badge, {
         label: shortDuration(item),
         variant: "subtle",
@@ -302,11 +311,11 @@ function handleResolutionByField(row: any, item: string) {
     {
       text: dayjsLocal(item).format("LLLL z"),
     },
-    // data-row-peek: above the row link, so the tooltip opens on hover;
-    // a click still opens the ticket through the row fallback.
+    // A peek: above the row link, so the tooltip opens on hover; a click
+    // still opens the ticket through the row fallback.
     h(
       "span",
-      { "data-row-peek": "", class: "relative z-[2] inline-flex" },
+      mergeProps(ROW_PEEK_ATTRS, { class: "inline-flex" }),
       h(Badge, {
         label: shortDuration(item),
         variant: "subtle",

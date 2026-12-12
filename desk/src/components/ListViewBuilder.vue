@@ -233,6 +233,7 @@ import {
 import {
   computed,
   h,
+  mergeProps,
   nextTick,
   onMounted,
   onUnmounted,
@@ -248,8 +249,10 @@ import EmptyState from "./EmptyState.vue";
 import {
   cellAction,
   cellCondition,
+  FILTER_BUTTON_CLASS,
   resolveTitleKey,
-  trimSelections,
+  ROW_PEEK_ATTRS,
+  staleSelections,
   valueClickIntent,
 } from "./listRowActions.js";
 import { listFilters } from "./listViewFilters";
@@ -472,7 +475,7 @@ const list = createResource({
     // Bulk actions must never act on rows a filter (or any reload) just hid.
     const selections = listViewEl.value?.selections;
     if (selections) {
-      for (const name of trimSelections(selections, data.data || [])) {
+      for (const name of staleSelections(selections, data.data || [])) {
         selections.delete(name);
       }
     }
@@ -642,7 +645,7 @@ function listCell(column: any, row: any, item: any, idx: number) {
     // a click still opens the row (row fallback).
     return h(
       "span",
-      { "data-row-peek": "", class: "relative z-[2] flex min-w-0" },
+      mergeProps(ROW_PEEK_ATTRS, { class: "flex min-w-0" }),
       h(MultipleAvatar, {
         avatars: item,
         hideName: false,
@@ -666,8 +669,6 @@ function listCell(column: any, row: any, item: any, idx: number) {
 
 const TITLE_LINK_CLASS =
   "min-w-0 truncate text-start after:absolute after:inset-0 after:z-[1] after:rounded after:content-[''] after:ring-inset after:ring-outline-gray-5 focus-visible:outline-none focus-visible:after:ring-2";
-const FILTER_BUTTON_CLASS =
-  "relative z-[2] inline-flex min-w-0 max-w-full items-center rounded px-1 text-start hover:bg-surface-gray-3 hover:text-ink-gray-9 active:bg-surface-gray-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-5";
 const CELL_FILTER_TOAST = "list-cell-filter";
 
 const titleKey = computed(() =>
