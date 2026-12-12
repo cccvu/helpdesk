@@ -273,13 +273,33 @@ class TestAtMeFilters(FrappeTestCase):
             {"_assign": ["LIKE", exact]},
         )
 
-    def test_legacy_at_me_forms_still_resolve(self):
-        # Saved views and the previous release's frontend send these.
+    def test_legacy_at_me_on_assign_is_exact(self):
+        # The standard views store '%@me%' on _assign: it means "assigned to me".
+        exact = '%"at\\_me\\_user@example.com"%'
+        self.assertEqual(
+            doc.handle_at_me_support([["_assign", "LIKE", "%@me%"]]),
+            [["_assign", "LIKE", exact]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support([["HD Ticket", "_assign", "LIKE", "%@me%"]]),
+            [["HD Ticket", "_assign", "LIKE", exact]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support({"_assign": ["LIKE", "%@me%"]}),
+            {"_assign": ["LIKE", exact]},
+        )
+
+    def test_legacy_at_me_forms_elsewhere_still_resolve(self):
+        # Other fields keep the loose form; saved views and old frontends send it.
         self.assertEqual(
             doc.handle_at_me_support(
-                [["_assign", "LIKE", "%@me%"], ["owner", "=", "@me"]]
+                [["owner", "LIKE", "%@me%"], ["owner", "=", "@me"]]
             ),
-            [["_assign", "LIKE", f"%{AT_ME_USER}%"], ["owner", "=", AT_ME_USER]],
+            [["owner", "LIKE", f"%{AT_ME_USER}%"], ["owner", "=", AT_ME_USER]],
+        )
+        self.assertEqual(
+            doc.handle_at_me_support({"modified_by": ["LIKE", "%@me%"]}),
+            {"modified_by": ["LIKE", f"%{AT_ME_USER}%"]},
         )
         self.assertEqual(
             doc.handle_at_me_support({"owner": "@me", "status": "Open"}),
