@@ -3,7 +3,7 @@
     <PopoverButton
       ref="reference"
       v-slot="{ open: o }"
-      as="div"
+      as="template"
       @click="updatePosition"
       @focusin="updatePosition"
       @keydown="updatePosition"
@@ -35,6 +35,8 @@ const props = defineProps({
   },
 });
 
+// The target slot holds one element: PopoverButton as="template" puts
+// aria-expanded on it, and popper anchors to it (issue 183).
 const reference = ref(null);
 const popover = ref(null);
 

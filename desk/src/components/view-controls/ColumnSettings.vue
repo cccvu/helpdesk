@@ -33,17 +33,21 @@
                 <div class="flex cursor-pointer items-center gap-1">
                   <Button
                     variant="ghost"
-                    class="!h-5 w-5 !p-1"
+                    :label="__('Edit column {0}', [__(element.label)])"
+                    class="!h-5 !w-5 !p-1"
                     @click="editColumn(element)"
                   >
-                    <EditIcon class="h-3.5" />
+                    <template #icon><EditIcon class="h-3.5" /></template>
                   </Button>
                   <Button
                     variant="ghost"
-                    class="!h-5 w-5 !p-1"
+                    :label="__('Remove column {0}', [__(element.label)])"
+                    class="!h-5 !w-5 !p-1"
                     @click="removeColumn(element)"
                   >
-                    <FeatherIcon name="x" class="h-3.5" />
+                    <template #icon>
+                      <FeatherIcon name="x" class="h-3.5" />
+                    </template>
                   </Button>
                 </div>
               </div>
