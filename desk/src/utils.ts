@@ -391,13 +391,14 @@ export function formatTimeShort(date: string) {
   const diffMonths = now.diff(inputDate, "month");
   const diffYears = now.diff(inputDate, "year");
 
-  if (diffSeconds < 60) return `${diffSeconds} s`;
-  if (diffMinutes < 60) return `${diffMinutes} m`;
-  if (diffHours < 24) return `${diffHours} h`;
-  if (diffDays < 7) return `${diffDays} d`;
-  if (diffWeeks < 4) return `${diffWeeks} w`;
-  if (diffMonths < 12) return `${diffMonths} M`;
-  return `${diffYears}Y`;
+  // "min" and "mo", not "m" and "M": units must differ by more than case
+  if (diffSeconds < 60) return __("{0} s", [diffSeconds]);
+  if (diffMinutes < 60) return __("{0} min", [diffMinutes]);
+  if (diffHours < 24) return __("{0} h", [diffHours]);
+  if (diffDays < 7) return __("{0} d", [diffDays]);
+  if (diffWeeks < 4) return __("{0} w", [diffWeeks]);
+  if (diffMonths < 12) return __("{0} mo", [diffMonths]);
+  return __("{0} y", [diffYears]);
 }
 
 function hasArabicContent(content: string) {
