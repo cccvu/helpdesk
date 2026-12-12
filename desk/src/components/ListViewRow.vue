@@ -6,6 +6,9 @@
     and hover-only info ([data-row-peek]) sit above it (relative z-[2]).
     Table roles: the root only groups the row and its divider (role none); the
     grid is the row (issue 171).
+    Below 640 px the grid becomes a wrapping flex row: checkbox, ID and title
+    on line 1 (order -1, then ::after breaks the line), the other values
+    beneath, so nothing scrolls sideways (issue 174).
   -->
   <div
     ref="rowEl"
@@ -29,7 +32,7 @@
       role="row"
       :aria-rowindex="rowIndex"
       :aria-disabled="row.disabled ? 'true' : undefined"
-      class="grid items-center gap-4 px-2"
+      class="grid items-center gap-4 px-2 max-sm:flex max-sm:!h-auto max-sm:flex-wrap max-sm:gap-x-3 max-sm:gap-y-0 max-sm:py-2 max-sm:after:-order-1 max-sm:after:basis-full max-sm:after:content-['']"
       :class="{
         'cursor-not-allowed': row.disabled,
         'opacity-50': row.disabled,
@@ -42,10 +45,14 @@
         ),
       }"
     >
-      <div v-if="list.options.selectable" role="cell" class="h-full">
+      <div
+        v-if="list.options.selectable"
+        role="cell"
+        class="h-full max-sm:-order-1"
+      >
         <label
           data-row-control
-          class="relative z-[2] flex h-full w-fit cursor-pointer items-center pe-2"
+          class="relative z-[2] flex h-full w-fit cursor-pointer items-center pe-2 [@media(pointer:coarse)]:min-h-6 [@media(pointer:coarse)]:min-w-6"
           @click="onCheckboxLabelClick"
           @dblclick.stop
         >
@@ -67,6 +74,8 @@
           alignmentMap[column.align],
           i == 0 ? 'text-ink-gray-9' : 'text-ink-gray-7',
           '-m-1 overflow-x-hidden p-1',
+          column.key === list.rowKey && 'max-sm:-order-1 max-sm:shrink-0',
+          column.key === titleKey && 'max-sm:-order-1 max-sm:flex-1',
         ]"
       >
         <slot v-bind="{ idx: i, column, item: row[column.key], row }" />
@@ -112,6 +121,11 @@ const props = defineProps({
     required: true,
   },
   titleLabel: {
+    type: String,
+    default: "",
+  },
+  /** The title column: on phones it shares line 1 with the ID (issue 174). */
+  titleKey: {
     type: String,
     default: "",
   },

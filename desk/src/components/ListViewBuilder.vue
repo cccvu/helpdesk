@@ -71,7 +71,7 @@
   <ListView
     v-else-if="list.data?.data.length > 0"
     ref="listViewEl"
-    class="flex-1"
+    class="flex-1 max-sm:w-full"
     :columns="columns"
     :rows="rows"
     row-key="name"
@@ -99,6 +99,7 @@
         v-slot="{ idx, column, item, row }"
         :group-by-actions="options.groupByActions"
         :title-label="(r) => String(r[titleKey] || r.name)"
+        :title-key="titleKey"
         class="list-rows"
       >
         <ListRowItem :item="item" :column="column" :row="row">

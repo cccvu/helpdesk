@@ -55,6 +55,7 @@
           v-slot="{ idx, column, item }"
           :row="row"
           :title-label="titleLabel(row)"
+          :title-key="titleKey"
           :row-index="groupRowIndex[gi] + 1 + ri"
           class="truncate text-base row"
         >
@@ -70,6 +71,7 @@
       v-slot="{ idx, column, item }"
       :row="row"
       :title-label="titleLabel(row)"
+      :title-key="titleKey"
       :row-index="ri + 2"
       class="truncate text-base"
     >
@@ -103,6 +105,11 @@ const props = defineProps({
   titleLabel: {
     type: Function,
     default: (row) => row.name,
+  },
+  /** The title column's key (ListViewRow's phone layout, issue 174). */
+  titleKey: {
+    type: String,
+    default: "",
   },
 });
 
