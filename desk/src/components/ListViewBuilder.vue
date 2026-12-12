@@ -64,81 +64,85 @@
       emptyState,
     }"
   >
-    <ListViewHeader class="sm:mx-5 mx-3">
-      <ListHeaderItem
-        v-for="column in columns"
-        :key="column.key"
-        :item="column"
+    <!-- Header and rows are one table; the banner is outside it (issue 171). -->
+    <div
+      role="table"
+      :aria-label="tableLabel"
+      :aria-rowcount="tableRowCount"
+      class="flex min-h-0 flex-1 flex-col"
+    >
+      <ListViewHeader
+        class="sm:mx-5 mx-3"
         @columnWidthUpdated="handleColumnResize"
       />
-    </ListViewHeader>
-    <ListRows
-      :rows="rows"
-      v-slot="{ idx, column, item, row }"
-      :group-by-actions="options.groupByActions"
-      :title-label="(r) => String(r[titleKey] || r.name)"
-      @scrollend="handleListScroll"
-      class="list-rows"
-    >
-      <ListRowItem :item="item" :column="column" :row="row">
-        <template v-if="cellActionOf(column, item) === 'title'">
-          <RouterLink
-            v-if="options.rowRoute?.name"
-            data-row-link
-            :to="rowRoute(row)"
-            :class="TITLE_LINK_CLASS"
-          >
-            <component :is="listCell(column, row, item, idx)" />
-          </RouterLink>
-          <button
-            v-else
-            type="button"
-            data-row-link
-            :class="TITLE_LINK_CLASS"
-            @click="emit('rowClick', row.name)"
-          >
-            <component :is="listCell(column, row, item, idx)" />
-          </button>
-        </template>
-        <MultipleAvatar
-          v-else-if="
-            cellActionOf(column, item) === 'filter' &&
-            column.type === 'MultipleAvatar'
-          "
-          filterable
-          :avatars="item"
-          :filter-label="__(column.label)"
-          class="min-w-0"
-          @pointerdown.capture="onValuePointerDown"
-          @filter="(name, e) => onValueClick(e, column, row, item, name)"
-        />
-        <Tooltip
-          v-else-if="cellActionOf(column, item) === 'filter'"
-          :text="__('Filter by {0}', [__(column.label)])"
-        >
-          <button
-            type="button"
-            data-row-control
-            data-list-filter
-            :class="FILTER_BUTTON_CLASS"
-            @pointerdown="onValuePointerDown"
-            @mousedown.middle.prevent
-            @click="(e) => onValueClick(e, column, row, item)"
-            @auxclick="
-              (e) => e.button === 1 && onValueClick(e, column, row, item)
-            "
-          >
-            <span class="sr-only">
-              {{ __("Filter by {0}:", [__(column.label)]) }}
-            </span>
-            <span data-value class="flex min-w-0 truncate">
+      <ListRows
+        :rows="rows"
+        v-slot="{ idx, column, item, row }"
+        :group-by-actions="options.groupByActions"
+        :title-label="(r) => String(r[titleKey] || r.name)"
+        @scrollend="handleListScroll"
+        class="list-rows"
+      >
+        <ListRowItem :item="item" :column="column" :row="row">
+          <template v-if="cellActionOf(column, item) === 'title'">
+            <RouterLink
+              v-if="options.rowRoute?.name"
+              data-row-link
+              :to="rowRoute(row)"
+              :class="TITLE_LINK_CLASS"
+            >
               <component :is="listCell(column, row, item, idx)" />
-            </span>
-          </button>
-        </Tooltip>
-        <component v-else :is="listCell(column, row, item, idx)" />
-      </ListRowItem>
-    </ListRows>
+            </RouterLink>
+            <button
+              v-else
+              type="button"
+              data-row-link
+              :class="TITLE_LINK_CLASS"
+              @click="emit('rowClick', row.name)"
+            >
+              <component :is="listCell(column, row, item, idx)" />
+            </button>
+          </template>
+          <MultipleAvatar
+            v-else-if="
+              cellActionOf(column, item) === 'filter' &&
+              column.type === 'MultipleAvatar'
+            "
+            filterable
+            :avatars="item"
+            :filter-label="__(column.label)"
+            class="min-w-0"
+            @pointerdown.capture="onValuePointerDown"
+            @filter="(name, e) => onValueClick(e, column, row, item, name)"
+          />
+          <Tooltip
+            v-else-if="cellActionOf(column, item) === 'filter'"
+            :text="__('Filter by {0}', [__(column.label)])"
+          >
+            <button
+              type="button"
+              data-row-control
+              data-list-filter
+              :class="FILTER_BUTTON_CLASS"
+              @pointerdown="onValuePointerDown"
+              @mousedown.middle.prevent
+              @click="(e) => onValueClick(e, column, row, item)"
+              @auxclick="
+                (e) => e.button === 1 && onValueClick(e, column, row, item)
+              "
+            >
+              <span class="sr-only">
+                {{ __("Filter by {0}:", [__(column.label)]) }}
+              </span>
+              <span data-value class="flex min-w-0 truncate">
+                <component :is="listCell(column, row, item, idx)" />
+              </span>
+            </button>
+          </Tooltip>
+          <component v-else :is="listCell(column, row, item, idx)" />
+        </ListRowItem>
+      </ListRows>
+    </div>
     <ListSelectBanner v-if="options.showSelectBanner">
       <template #actions="{ selections, unselectAll }">
         <div class="flex items-center gap-1">
@@ -221,7 +225,6 @@ import {
   FeatherIcon,
   frappeRequest,
   ListFooter,
-  ListHeaderItem,
   ListRowItem,
   ListSelectBanner,
   ListView,
@@ -282,6 +285,8 @@ interface P {
     rowRoute?: Record<string, string>;
     /** Column whose cell holds the row's link; defaults to the first column. */
     titleField?: string;
+    /** The table's accessible name; defaults to the doctype. */
+    title?: string;
   };
 }
 
@@ -450,6 +455,17 @@ const defaultParams = reactive({
   show_customer_portal_fields: options.value.isCustomerPortal,
   is_default: false,
 });
+
+const tableLabel = computed(
+  () => options.value.title || __(options.value.doctype)
+);
+// The header row plus every row the filters match; grouped lists add group
+// header rows, so there the browser counts the rendered rows.
+const tableRowCount = computed(() =>
+  list.data?.view_type === "group_by"
+    ? undefined
+    : (list.data?.total_count ?? 0) + 1
+);
 
 const emptyState = computed(() => {
   return options.value?.emptyState || defaultEmptyState;
