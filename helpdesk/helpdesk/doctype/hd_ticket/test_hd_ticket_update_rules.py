@@ -453,3 +453,12 @@ class TestHDTicketUpdateRules(FrappeTestCase):
                 [{"allocated_to": AGENT, "assignment_rule": rule.name}],
             )
 
+    # owner (Frappe refuses any change of it on save)
+
+    def test_owner_cannot_be_changed(self):
+        ticket = self.portal_ticket()
+        owner = frappe.db.get_value("HD Ticket", ticket.name, "owner")
+        for user in (PORTAL_USER, AGENT):
+            with self.assertRaises(frappe.CannotChangeConstantError):
+                set_value_as(user, "HD Ticket", ticket.name, {"owner": user})
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "owner"), owner)

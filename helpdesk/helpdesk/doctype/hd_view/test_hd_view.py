@@ -97,6 +97,13 @@ class TestHDView(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             set_value_as(AGENT, "HD View", self.private, {"user": OTHER_AGENT})
 
+    def test_owner_cannot_be_changed(self):
+        # Frappe refuses any change of owner on save, the managers' too.
+        for user in (AGENT, MANAGER):
+            with self.assertRaises(frappe.CannotChangeConstantError):
+                set_value_as(user, "HD View", self.private, {"owner": OTHER_AGENT})
+        self.assertEqual(frappe.db.get_value("HD View", self.private, "owner"), AGENT)
+
     def test_agent_cannot_make_a_view_public(self):
         with self.assertRaises(frappe.PermissionError):
             insert_as(AGENT, view_doc(public=1))

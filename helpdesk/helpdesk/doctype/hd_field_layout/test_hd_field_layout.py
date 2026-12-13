@@ -47,6 +47,18 @@ class TestHDFieldLayout(FrappeTestCase):
             set_value_as(AGENT, "HD Field Layout", name, {"user": OTHER_AGENT})
         self.assertEqual(frappe.db.get_value("HD Field Layout", name, "user"), AGENT)
 
+    def test_owner_cannot_be_changed(self):
+        # Frappe refuses any change of owner on save; the agent's if_owner
+        # write is judged on the changed owner first.
+        name = insert_as(AGENT, layout_doc(user=AGENT))["name"]
+        for user, error in (
+            (AGENT, frappe.PermissionError),
+            ("Administrator", frappe.CannotChangeConstantError),
+        ):
+            with self.assertRaises(error):
+                set_value_as(user, "HD Field Layout", name, {"owner": OTHER_AGENT})
+        self.assertEqual(frappe.db.get_value("HD Field Layout", name, "owner"), AGENT)
+
     def test_agent_saves_their_own_layout(self):
         layout = insert_as(AGENT, layout_doc())
         self.assertEqual(layout["user"], AGENT)
