@@ -29,7 +29,7 @@
           class="cursor-pointer"
         />
         <span
-          class="sr-only max-sm:not-sr-only max-sm:ms-2 max-sm:text-sm max-sm:text-ink-gray-5"
+          class="sr-only max-sm:not-sr-only max-sm:ms-2 max-sm:text-sm max-sm:text-ink-gray-7"
         >
           {{ __("Select all rows on this page") }}
         </span>
