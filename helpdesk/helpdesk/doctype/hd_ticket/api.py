@@ -23,6 +23,7 @@ from helpdesk.utils import (
     check_permissions,
     get_customers,
     is_agent,
+    own_rows,
     parse_call_logs,
 )
 
@@ -648,7 +649,7 @@ def _get_view_filters(current_view: str | None) -> dict | list:
     return _parse_view_filters(
         frappe.db.get_value(
             "HD View",
-            {"dt": "HD Ticket", "is_default": 1, "user": frappe.session.user},
+            {"dt": "HD Ticket", "is_default": 1, **own_rows()},
             "filters",
         )
     )
@@ -677,7 +678,7 @@ def get_navigation_order_by(view):
     if not view:
         order_by = frappe.get_value(
             "HD View",
-            {"dt": "HD Ticket", "is_default": 1, "user": frappe.session.user},
+            {"dt": "HD Ticket", "is_default": 1, **own_rows()},
             "order_by",
         )
     elif view:

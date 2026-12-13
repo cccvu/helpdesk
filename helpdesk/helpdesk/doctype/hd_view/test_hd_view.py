@@ -4,7 +4,11 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from helpdesk.helpdesk.doctype.hd_ticket.api import get_navigation_tickets
+from helpdesk.api.doc import default_view_exists
+from helpdesk.helpdesk.doctype.hd_ticket.api import (
+    get_navigation_order_by,
+    get_navigation_tickets,
+)
 from helpdesk.test_utils import (
     delete_doc_as,
     get_list_as,
@@ -96,6 +100,33 @@ class TestHDView(FrappeTestCase):
             insert_as(OTHER_AGENT, view_doc(user=AGENT, is_default=1))
         with self.assertRaises(frappe.PermissionError):
             set_value_as(AGENT, "HD View", self.private, {"user": OTHER_AGENT})
+
+    def test_manager_cannot_make_or_give_a_view_to_another_user(self):
+        with self.assertRaises(frappe.PermissionError):
+            insert_as(MANAGER, view_doc(user=AGENT))
+        with self.assertRaises(frappe.PermissionError):
+            set_value_as(MANAGER, "HD View", self.private, {"user": OTHER_AGENT})
+        self.assertEqual(frappe.db.get_value("HD View", self.private, "user"), AGENT)
+
+    def test_a_default_view_saved_under_another_users_name_is_ignored(self):
+        defaults = {"is_default": 1, "user": ("in", [AGENT, OTHER_AGENT])}
+        frappe.db.delete("HD View", defaults)
+        self.addCleanup(frappe.db.delete, "HD View", defaults)
+        planted = insert_as(
+            OTHER_AGENT, view_doc(is_default=1, order_by="subject asc")
+        )["name"]
+        # as rows an agent could plant before views were kept to their owner
+        frappe.db.set_value("HD View", planted, "user", AGENT)
+
+        frappe.set_user(AGENT)
+        self.assertFalse(default_view_exists("HD Ticket"))
+        self.assertEqual(get_navigation_order_by(None), "modified desc")
+        frappe.set_user("Administrator")
+        own = insert_as(AGENT, view_doc(is_default=1, order_by="creation asc"))
+        self.assertEqual(own["is_default"], 1)
+        frappe.set_user(AGENT)
+        self.assertTrue(default_view_exists("HD Ticket"))
+        self.assertEqual(get_navigation_order_by(None), "creation asc")
 
     def test_owner_cannot_be_changed(self):
         # Frappe refuses any change of owner on save, the managers' too.

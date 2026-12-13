@@ -18,12 +18,14 @@ class HDView(Document):
         self.validate_default_view()
 
     def validate_owner_and_scope(self):
-        """A view belongs to one user; only managers publish, standardise or
-        reassign views."""
-        if is_agent_manager():
+        """A view belongs to the user who creates it, so its `user` stays its
+        `owner`, which the permission hooks judge; only managers publish or
+        standardise views."""
+        if frappe.flags.in_install or frappe.flags.in_migrate:
             return
 
         session_user = frappe.session.user
+        manager = is_agent_manager()
         if self.is_new():
             if not self.user:
                 self.user = session_user
@@ -31,6 +33,8 @@ class HDView(Document):
                 frappe.throw(
                     _("You can only create views for yourself."), frappe.PermissionError
                 )
+            if manager:
+                return
             if cint(self.public):
                 frappe.throw(
                     _("Only managers can make a view public."), frappe.PermissionError
@@ -45,6 +49,8 @@ class HDView(Document):
             frappe.throw(
                 _("You cannot change the user of a view."), frappe.PermissionError
             )
+        if manager:
+            return
         if cint(self.public) != cint(before.public):
             frappe.throw(
                 _("Only managers can change whether a view is public."),
@@ -65,6 +71,7 @@ class HDView(Document):
                 "is_default": 1,
                 "name": ("!=", self.name),
                 "user": self.user,
+                "owner": self.user,
                 "dt": self.dt,
             },
         )

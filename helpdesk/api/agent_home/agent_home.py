@@ -14,13 +14,13 @@ from helpdesk.api.agent_home.utils import (
     get_ticket_count,
 )
 from helpdesk.api.analytics_utils import get_avg_time_metric
-from helpdesk.utils import agent_only, format_time_difference
+from helpdesk.utils import agent_only, format_time_difference, own_rows
 
 
 @frappe.whitelist()
 @agent_only
 def get_dashboard(reset_layout: bool = False):
-    dashboard = frappe.db.exists("HD Field Layout", {"user": frappe.session.user})
+    dashboard = frappe.db.exists("HD Field Layout", own_rows())
     dashboard_id = None
 
     if not dashboard:
@@ -28,7 +28,7 @@ def get_dashboard(reset_layout: bool = False):
     else:
         dashboard = frappe.db.get_value(
             "HD Field Layout",
-            {"user": frappe.session.user},
+            own_rows(),
             ["name", "layout"],
         )
         layout = None if reset_layout else _parse_layout(dashboard[1])

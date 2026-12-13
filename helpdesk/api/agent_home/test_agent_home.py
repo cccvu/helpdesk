@@ -164,6 +164,21 @@ class TestAgentHome(FrappeTestCase):
 
         self.assertEqual(result["dashboard_id"], layout_doc.name)
 
+    def test_dashboard_ignores_a_layout_saved_under_the_users_name(self):
+        layout_doc = frappe.get_doc(
+            {
+                "doctype": "HD Field Layout",
+                "user": agent_email,
+                "layout": get_default_agent_dashboard(),
+            }
+        ).insert(ignore_permissions=True)
+        # as rows another agent could plant before layouts were kept to their user
+        frappe.db.set_value(
+            "HD Field Layout", layout_doc.name, "owner", "Administrator"
+        )
+
+        self.assertIsNone(get_dashboard()["dashboard_id"])
+
     def test_reset_layout(self):
         """Test dashboard reset functionality"""
         # Create a custom layout
