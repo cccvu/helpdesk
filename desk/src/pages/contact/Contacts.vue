@@ -40,6 +40,7 @@ const listViewRef = ref(null);
 const options = computed(() => {
   return {
     doctype: "Contact",
+    title: __("Contacts"),
     selectable: true,
     showSelectBanner: true,
     columnConfig: {

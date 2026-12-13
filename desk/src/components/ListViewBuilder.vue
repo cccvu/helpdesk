@@ -26,9 +26,13 @@
         v-if="!options.hideColumnSetting"
       />
     </div>
-    <div v-else class="flex justify-between items-center w-full">
+    <!-- Wraps on phones: Save Changes must not push Sort off-screen (issue 247). -->
+    <div
+      v-else
+      class="flex w-full min-w-0 flex-wrap items-center justify-between gap-2"
+    >
       <div data-list-filter-trigger class="contents"><Filter /></div>
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
         <Button
           :label="__('Save Changes')"
           v-if="showSaveChanges"
@@ -42,11 +46,13 @@
 
   <!--
     New rows (issue 173). Always mounted, for its live region; out of flow
-    (h-0), so showing it never moves the row under the pointer.
+    (h-0), so showing it never moves the row under the pointer. It sits over
+    the header row, not over a data row.
   -->
   <div
     v-if="options.newRowsLabel"
-    class="pointer-events-none sticky top-2 z-[5] h-0"
+    ref="pillEl"
+    class="pointer-events-none relative z-[5] h-0"
   >
     <NewRowsPill
       class="[&>button]:pointer-events-auto"
@@ -282,7 +288,6 @@ import {
   FILTER_BUTTON_CLASS,
   openRowLink,
   resolveTitleKey,
-  newRowsTracker,
   ROW_PEEK_ATTRS,
   rowCellActions,
   staleSelections,
@@ -292,6 +297,7 @@ import { listFilters } from "./listViewFilters";
 import ListRows from "./ListRows.vue";
 import ListViewHeader from "./ListViewHeader.vue";
 import NewRowsPill from "./NewRowsPill.vue";
+import { newRowsTracker } from "./newRowsTracker.js";
 
 interface P {
   options: {
@@ -778,7 +784,13 @@ function titleIfTruncated(e: MouseEvent) {
  */
 function titleFromName(e: MouseEvent) {
   const el = e.currentTarget as HTMLElement;
-  el.title = (el.textContent || "").replace(/\s+/g, " ").trim();
+  // An sr-only prefix ("Filter by Status:") is a separate word in the title.
+  const text = Array.from(el.childNodes, (n) =>
+    (n as Element).classList?.contains("sr-only")
+      ? ` ${n.textContent} `
+      : n.textContent
+  ).join("");
+  el.title = text.replace(/\s+/g, " ").trim();
 }
 
 function rowRoute(row) {
@@ -1211,6 +1223,7 @@ function filtersOverView(urlFilters) {
 }
 
 const tracker = newRowsTracker();
+const pillEl = ref<HTMLElement | null>(null);
 /** Rows announced since the list loaded; null when some may be missed. */
 const newCount = ref<number | null>(0);
 
@@ -1279,9 +1292,9 @@ function listRoot(): HTMLElement | null {
 }
 
 /**
- * The element the rows scroll in: their nearest scrolled ancestor (list pages
- * don't bound their height, so today the layout's), else the layout's
- * scroller. Scroll restore and new rows both read it (issues 173, 174).
+ * The element the rows scroll in: the nearest scrolled element from the rows
+ * up, else the layout's scroller. Scroll restore and new rows both read it
+ * (issues 173, 174).
  */
 function scroller(): HTMLElement | null {
   const root = listRoot();
@@ -1303,9 +1316,14 @@ const listScrollPosition = useStorage(
   `list_position+${props.options.doctype}`,
   0
 );
-// scrollend doesn't bubble: listened for in the capture phase.
+// scrollend doesn't bubble: listened for in the capture phase, so every
+// scroll on the page arrives; only one around or inside the list can matter.
 function handleListScroll(e: Event) {
-  if (e.target === scroller()) {
+  const root = listRoot();
+  const t = e.target;
+  if (!root || !(t instanceof Node) || !(t.contains(root) || root.contains(t)))
+    return;
+  if (t === scroller()) {
     listScrollPosition.value = (e.target as HTMLElement).scrollTop;
   }
 }
@@ -1356,9 +1374,23 @@ async function reloadNewRows() {
   if (again && listIdle()) reloadNewRows();
 }
 
-function loadNewRows() {
-  reloadNewRows();
+/**
+ * Keyboard focus on the pill moves to the first row (else Filter) once the
+ * pill unmounts, not to the page (issue 173).
+ */
+async function loadNewRows() {
+  const active = document.activeElement;
+  const keyboard =
+    pillEl.value?.contains(active) && active.matches(":focus-visible");
+  const loaded = reloadNewRows();
   scroller()?.scrollTo({ top: 0 });
+  await loaded;
+  if (!keyboard) return;
+  await nextTick();
+  if (document.activeElement !== document.body) return;
+  const first = listRoot()?.querySelector<HTMLElement>("[data-row-link]");
+  if (first) first.focus();
+  else focusFilterTrigger();
 }
 
 function handleColumnResize({ key, width, save } = {}) {

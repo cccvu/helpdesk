@@ -388,6 +388,7 @@ function resetState() {
 const options = computed(() => {
   return {
     doctype: "HD Article",
+    title: __("Knowledge Base"),
     selectable: true,
     view: {
       view_type: "group_by",
