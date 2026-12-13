@@ -323,6 +323,10 @@ class HDTicket(Document):
         )
 
     def set_raised_by(self):
+        # A portal user raises tickets only as themselves. System Users (such as an
+        # integration's) may raise one for someone else, as agents do.
+        if self.is_new() and is_portal_user():
+            self.raised_by = frappe.session.user
         if self.raised_by:
             return
         self.raised_by = frappe.session.user
@@ -474,16 +478,22 @@ class HDTicket(Document):
 
     def check_update_perms(self):
         old_doc = self.get_doc_before_save()
-        if not old_doc or is_agent() or not self.via_customer_portal:
+        if not old_doc or is_agent():
             return
         # Server code saving without permission checks, such as a reply's update
-        # of its ticket (on_communication_update), isn't the portal user's edit.
+        # of its ticket (on_communication_update), isn't the non-agent's edit.
         if self.flags.ignore_permissions:
             return
         is_closed = old_doc.status == "Closed"
         is_rated = bool(old_doc.feedback)
         if is_closed or is_rated:
             text = _("Closed or rated tickets cannot be updated by non-agents")
+            frappe.throw(text, frappe.PermissionError)
+        if (self.raised_by or "") != (old_doc.raised_by or ""):
+            text = _("Only agents can change who raised a ticket")
+            frappe.throw(text, frappe.PermissionError)
+        if cint(self.via_customer_portal) != cint(old_doc.via_customer_portal):
+            text = _("Only agents can change how a ticket was raised")
             frappe.throw(text, frappe.PermissionError)
 
     def handle_ticket_activity_update(self):
@@ -577,6 +587,10 @@ class HDTicket(Document):
     @frappe.whitelist()
     def assign_agent(self, agent: str):
         refuse_ticket_readers()
+        if not is_agent():
+            frappe.throw(_("Only agents can assign tickets"), frappe.PermissionError)
+        if not frappe.db.exists("HD Agent", agent):
+            frappe.throw(_("Tickets can only be assigned to agents"))
         assign({"assign_to": [agent], "doctype": "HD Ticket", "name": self.name})
 
         if frappe.session.user != agent:
@@ -1582,6 +1596,15 @@ def is_ticket_reader(user: str | None = None) -> bool:
     if not roles or not roles.intersection(frappe.get_roles(user)):
         return False
     return not is_agent(user)
+
+
+def is_portal_user(user: str | None = None) -> bool:
+    """Whether `user` signs in to the customer portal only: a Website User who
+    is not an agent (and not Guest)."""
+    user = user or frappe.session.user
+    if user == "Guest" or is_agent(user):
+        return False
+    return frappe.db.get_value("User", user, "user_type") == "Website User"
 
 
 def refuse_ticket_readers():
