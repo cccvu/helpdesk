@@ -35,21 +35,26 @@ const props = defineProps({
   },
 });
 
-// The target slot holds one element: PopoverButton as="template" puts
+// The target slot renders one element: PopoverButton as="template" puts
 // aria-expanded on it, and popper anchors to it (issue 183).
 const reference = ref(null);
 const popover = ref(null);
 
 let popper = ref(null);
 
+// The slot may swap its element (SortBy does); popper keeps the node it was
+// given, so a new anchor needs a new popper (issue 183).
 function setupPopper() {
-  if (!popper.value) {
-    popper.value = createPopper(reference.value.el, popover.value.el, {
-      placement: props.placement,
-    });
-  } else {
+  const anchor = reference.value?.el;
+  if (!anchor || !popover.value?.el) return;
+  if (popper.value?.state.elements.reference === anchor) {
     popper.value.update();
+    return;
   }
+  popper.value?.destroy();
+  popper.value = createPopper(anchor, popover.value.el, {
+    placement: props.placement,
+  });
 }
 
 function updatePosition() {

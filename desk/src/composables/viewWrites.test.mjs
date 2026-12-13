@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { createViewWrites } from "./viewWrites.js";
+import { createViewWrites, ViewForgotten } from "./viewWrites.js";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -20,7 +20,7 @@ function deferred() {
 }
 
 // A fake clock: `fire()` runs every pending timer, whatever its delay.
-function setup({ insert, update } = {}) {
+function setup({ insert, update, findExisting } = {}) {
   const timers = new Map();
   let next = 1;
   const calls = [];
@@ -32,6 +32,10 @@ function setup({ insert, update } = {}) {
     update: (name, view) => {
       calls.push(["update", name, view]);
       return update ? update(name, view) : Promise.resolve();
+    },
+    findExisting: (view) => {
+      calls.push(["find", view]);
+      return findExisting ? findExisting(view) : Promise.resolve(undefined);
     },
     setTimer: (fn) => {
       timers.set(next, fn);
@@ -84,9 +88,9 @@ describe("view writes", () => {
     assert.deepEqual(await Promise.all([first, second]), ["HD-9", "HD-9"]);
     assert.deepEqual(
       calls.map((c) => c[0]),
-      ["insert", "insert"]
+      ["insert", "find", "insert"]
     );
-    assert.deepEqual(calls[1][1], { filters: 2 });
+    assert.deepEqual(calls[2][1], { filters: 2 });
   });
 
   test("an insert that rejects twice surfaces the failure and makes no further calls", async () => {
@@ -103,7 +107,11 @@ describe("view writes", () => {
       ["rejected", "rejected"]
     );
     await fire();
-    assert.equal(calls.length, 2, "one insert and its one retry");
+    assert.deepEqual(
+      calls.map((c) => c[0]),
+      ["insert", "find", "insert", "find"],
+      "one insert and its one retry"
+    );
   });
 
   test("writes during the insert send one update with the newest state", async () => {
@@ -133,6 +141,114 @@ describe("view writes", () => {
     queue.forget("HD-1");
     await Promise.all([queue.write("k", { n: 3 }), fire()]);
     assert.equal(calls[2][0], "insert", "a deleted view is inserted again");
+  });
+
+  test("a write that falls due during a failed insert rides the retry", async () => {
+    const first = deferred();
+    let n = 0;
+    const { queue, calls, fire } = setup({
+      insert: () => (++n === 1 ? first.promise : Promise.resolve("HD-5")),
+    });
+    const a = queue.write("k", { filters: 1, sort: "x" });
+    await fire(); // insert 1 in flight
+    const b = queue.write("k", { filters: 2 });
+    await fire(); // b falls due while the insert is in flight
+    first.reject(new Error("boom"));
+    assert.deepEqual(await Promise.all([a, b]), ["HD-5", "HD-5"]);
+    assert.deepEqual(
+      calls.map((c) => c[0]),
+      ["insert", "find", "insert"],
+      "no trailing update"
+    );
+    assert.deepEqual(calls[2][1], { filters: 2, sort: "x" }, "newest wins");
+  });
+
+  test("a refused insert whose view exists updates that view instead", async () => {
+    let inserts = 0;
+    const { queue, calls, fire } = setup({
+      insert: () => {
+        inserts++;
+        return Promise.reject(new Error("Only one default view is allowed"));
+      },
+      findExisting: () => Promise.resolve("HD-3"),
+    });
+    const first = queue.write("k", { filters: 1 });
+    await fire();
+    assert.equal(await first, "HD-3");
+    assert.deepEqual(calls, [
+      ["insert", { filters: 1 }],
+      ["find", { filters: 1 }],
+      ["update", "HD-3", { filters: 1 }],
+    ]);
+    await Promise.all([queue.write("k", { filters: 2 }), fire()]);
+    assert.deepEqual(calls[3], ["update", "HD-3", { filters: 2 }]);
+    assert.equal(inserts, 1, "never inserts again");
+  });
+
+  test("a refused insert with no existing view still fails", async () => {
+    const { queue, calls, fire } = setup({
+      insert: () => Promise.reject(new Error("refused")),
+      findExisting: () => Promise.resolve(undefined),
+    });
+    const outcome = queue.write("k", { filters: 1 }).then(
+      () => "resolved",
+      (e) => e.message
+    );
+    await fire();
+    assert.equal(await outcome, "refused");
+    assert.ok(!calls.some((c) => c[0] === "update"));
+  });
+
+  test("forget drops a queued write to the deleted view: it never inserts", async () => {
+    const { queue, calls, fire, timers } = setup();
+    const pending = queue.write("A", { filters: 1 }, "A");
+    const outcome = pending.then(
+      () => "resolved",
+      (e) => e
+    );
+    queue.forget("A");
+    assert.equal(timers.size, 0, "its timer is cleared");
+    await fire();
+    assert.ok((await outcome) instanceof ViewForgotten);
+    assert.deepEqual(calls, []);
+  });
+
+  test("forget during an update in flight drops the write queued behind it", async () => {
+    const update = deferred();
+    const { queue, calls, fire } = setup({ update: () => update.promise });
+    const first = queue.write("A", { filters: 1 }, "A");
+    await fire();
+    const queued = queue
+      .write("A", { filters: 2 }, "A")
+      .then(() => "resolved", (e) => e instanceof ViewForgotten);
+    await fire(); // due behind the update
+    queue.forget("A");
+    update.resolve();
+    await first;
+    assert.equal(await queued, true);
+    await fire();
+    assert.deepEqual(calls, [["update", "A", { filters: 1 }]]);
+  });
+
+  test("forget during the update of a found view stops the retry insert", async () => {
+    const update = deferred();
+    const { queue, calls, fire } = setup({
+      insert: () => Promise.reject(new Error("refused")),
+      findExisting: () => Promise.resolve("HD-3"),
+      update: () => update.promise,
+    });
+    const outcome = queue.write("k", { filters: 1 }).then(
+      () => "resolved",
+      (e) => e.message
+    );
+    await fire();
+    queue.forget("HD-3");
+    update.reject(new Error("gone"));
+    assert.equal(await outcome, "gone");
+    assert.deepEqual(
+      calls.map((c) => c[0]),
+      ["insert", "find", "update"]
+    );
   });
 
   test("partial writes to one view within the window are merged", async () => {

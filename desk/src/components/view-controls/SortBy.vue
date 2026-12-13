@@ -18,12 +18,14 @@
     </template>
   </Autocomplete>
   <div v-else class="flex items-center justify-center">
+    <!-- The direction toggles are named by what a press does; the icon shows
+         the current direction (issue 183). -->
     <Button
       v-if="sortValues.size === 1"
       :label="
         Array.from(sortValues)[0].direction == 'asc'
-          ? __('Sort ascending')
-          : __('Sort descending')
+          ? __('Sort descending')
+          : __('Sort ascending')
       "
       class="rounded-e-none border-e"
       @click="
@@ -89,8 +91,8 @@
                     size="md"
                     :label="
                       sort.direction == 'asc'
-                        ? __('Sort ascending')
-                        : __('Sort descending')
+                        ? __('Sort descending')
+                        : __('Sort ascending')
                     "
                     class="rounded-e-none border-e"
                     @click="

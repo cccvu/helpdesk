@@ -7,7 +7,7 @@ import { getIcon, isCustomerPortal } from "@/utils";
 import { call, createListResource, FeatherIcon, toast } from "frappe-ui";
 import { computed, h, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { createViewWrites } from "./viewWrites.js";
+import { createViewWrites, ViewForgotten } from "./viewWrites.js";
 
 // views.data feeds the sidebar and the lists: refresh it after a write, but a
 // failed refresh must not fail the write that already landed.
@@ -24,6 +24,15 @@ function insertView(doc: any): Promise<View> {
 const viewWrites = createViewWrites({
   insert: (view) =>
     insertView({ ...view, is_default: true }).then((d) => d.name),
+  // HD View allows one default view per user and doctype.
+  findExisting: (view: any) =>
+    reloadViews().then(
+      () =>
+        views.data?.find(
+          (v: View) =>
+            v.is_default && v.user === useAuthStore().userId && v.dt === view.dt
+        )?.name
+    ),
   update: (name, view) =>
     call("frappe.client.set_value", {
       doctype: "HD View",
@@ -37,6 +46,7 @@ function afterWrite(write: Promise<unknown>, onSaved: Function = () => {}) {
   return write.then(
     () => onSaved(),
     (e) => {
+      if (e instanceof ViewForgotten) return; // the view was deleted
       console.log("error", e);
       toast.error(__("Couldn't save the view"), { id: "view-save-failed" });
     }

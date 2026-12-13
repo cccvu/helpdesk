@@ -6,10 +6,15 @@
  * step: node --test src/composables/viewWrites.test.mjs
  */
 
+/** Rejects the writes `forget` dropped: they were cancelled, not failed. */
+export class ViewForgotten extends Error {}
+
 /**
  * @param {object} deps
  * @param {(view: object) => Promise<string>} deps.insert creates the view, resolves with its name
  * @param {(name: string, view: object) => Promise<unknown>} deps.update
+ * @param {(view: object) => Promise<string | undefined>} [deps.findExisting]
+ *   after a refused insert: the name of the view that insert would have made, if one exists
  * @param {number} [deps.delay] debounce window in ms
  * @param {Function} [deps.setTimer]
  * @param {Function} [deps.clearTimer]
@@ -17,6 +22,7 @@
 export function createViewWrites({
   insert,
   update,
+  findExisting = async () => undefined,
   delay = 300,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -32,6 +38,7 @@ export function createViewWrites({
         timer: null,
         due: false,
         busy: false,
+        forgotten: false,
       });
     }
     return states.get(key);
@@ -49,14 +56,30 @@ export function createViewWrites({
     run(s, view, s.waiters.splice(0));
   }
 
+  // An insert whose response was lost may have committed: then the view
+  // exists and gets an update, rather than a refused second insert (issue 184).
+  async function insertOrFind(s, view) {
+    try {
+      s.name = await insert(view);
+    } catch (e) {
+      const name = s.forgotten
+        ? undefined
+        : await findExisting(view).catch(() => undefined);
+      if (!name) throw e;
+      s.name = name;
+      await update(name, view);
+    }
+  }
+
   async function run(s, view, waiters) {
     try {
       if (s.name) {
         await update(s.name, view);
       } else {
         try {
-          s.name = await insert(view);
+          await insertOrFind(s, view);
         } catch (e) {
+          if (s.forgotten) throw e;
           // the one retry, coalesced: it carries the newest state and every waiter
           if (s.due) {
             s.due = false;
@@ -64,7 +87,7 @@ export function createViewWrites({
             s.view = undefined;
             waiters.push(...s.waiters.splice(0));
           }
-          s.name = await insert(view);
+          await insertOrFind(s, view);
         }
       }
       waiters.forEach((w) => w.resolve(s.name));
@@ -96,10 +119,21 @@ export function createViewWrites({
     );
   }
 
-  /** The view called `name` was deleted: a later write must insert again. */
+  /**
+   * The view called `name` was deleted: its queued writes are dropped (their
+   * callers get ViewForgotten), and a later write starts afresh.
+   */
   function forget(name) {
-    states.forEach((s) => {
-      if (s.name === name) s.name = undefined;
+    states.forEach((s, key) => {
+      if (key !== name && s.name !== name) return;
+      if (s.timer != null) clearTimer(s.timer);
+      s.timer = null;
+      s.due = false;
+      s.view = undefined;
+      s.forgotten = true;
+      const err = new ViewForgotten(`view ${name} was deleted`);
+      s.waiters.splice(0).forEach((w) => w.reject(err));
+      states.delete(key);
     });
   }
 
