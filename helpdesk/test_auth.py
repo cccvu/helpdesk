@@ -33,3 +33,16 @@ class TestAuthenticate(FrappeTestCase):
 
     def test_a_system_user_can_still_send_a_document(self):
         self.call("Administrator", docs='{"doctype": "HD Ticket", "name": "1"}')
+
+    def test_a_portal_user_cant_call_the_email_composer(self):
+        """Portal replies go through the ticket's own method, not email.make."""
+        frappe.set_user(self.portal_user)
+        frappe.local.form_dict = frappe._dict(
+            cmd="frappe.core.doctype.communication.email.make"
+        )
+        with self.assertRaises(frappe.PermissionError):
+            authenticate()
+        frappe.local.form_dict = frappe._dict(
+            cmd="run_doc_method", dt="HD Ticket", dn="1"
+        )
+        authenticate()
