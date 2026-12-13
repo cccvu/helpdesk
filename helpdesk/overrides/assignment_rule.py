@@ -27,6 +27,17 @@ def get_agents_by_category(category: str) -> set[str]:
 
 class HelpdeskAssignmentRule(AssignmentRule):
     def do_assignment(self, doc):
+        """Flags the rule's ToDo for helpdesk's assignment check, which runs in
+        the session of whoever saved the document
+        (hd_ticket.check_ticket_assignment)."""
+        previous = frappe.flags.in_assignment_rule
+        frappe.flags.in_assignment_rule = True
+        try:
+            return self._do_assignment(doc)
+        finally:
+            frappe.flags.in_assignment_rule = previous
+
+    def _do_assignment(self, doc):
         """Frappe's do_assignment, with the description rendered as data
         (helpdesk.data_template) rather than with frappe.render_template.
 

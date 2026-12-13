@@ -117,7 +117,10 @@ doc_events = {
         "before_insert": "helpdesk.extends.notification_log.before_insert",
     },
     "ToDo": {
-        "validate": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+        "validate": [
+            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.check_ticket_assignment",
+        ],
         "on_trash": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
     },
     "Comment": {
@@ -153,6 +156,8 @@ permission_query_conditions = {
     "HD Ticket": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.permission_query",
     "HD Saved Reply": "helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply.permission_query",
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.permission_query",
+    "HD Article": "helpdesk.helpdesk.doctype.hd_article.hd_article.permission_query",
+    "HD View": "helpdesk.helpdesk.doctype.hd_view.hd_view.permission_query",
 }
 
 has_permission = {
@@ -162,6 +167,8 @@ has_permission = {
     "HD Ticket": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.has_permission",
     "HD Saved Reply": "helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply.has_permission",
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.has_permission",
+    "HD Article": "helpdesk.helpdesk.doctype.hd_article.hd_article.has_permission",
+    "HD View": "helpdesk.helpdesk.doctype.hd_view.hd_view.has_permission",
     "File": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.ticket_reader_file_permission",
 }
 

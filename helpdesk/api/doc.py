@@ -16,6 +16,7 @@ from helpdesk.utils import (
     check_permissions,
     contact_default_columns,
     contact_default_rows,
+    own_rows,
     parse_call_logs,
 )
 
@@ -560,7 +561,7 @@ def default_view_exists(doctype):
         "HD View",
         {
             "is_default": 1,
-            "user": frappe.session.user,
+            **own_rows(),
             "dt": doctype,
         },
     )
@@ -571,7 +572,7 @@ def handle_default_view(doctype, _list, show_customer_portal_fields):
         "HD View",
         {
             "is_default": 1,
-            "user": frappe.session.user,
+            **own_rows(),
             "dt": doctype,
         },
         ["columns", "rows"],

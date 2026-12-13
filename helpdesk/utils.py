@@ -193,6 +193,13 @@ def agent_only(fn):
     return wrapper
 
 
+def own_rows() -> dict:
+    """Filters for the session user's own views and layouts: rows they created
+    for themselves, so a row someone else saved under their name is ignored."""
+    user = frappe.session.user
+    return {"user": user, "owner": user}
+
+
 def is_agent_manager(user: str | None = None) -> bool:
     """
     Check whether `user` may manage other agents

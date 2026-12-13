@@ -14,13 +14,13 @@ from helpdesk.api.agent_home.utils import (
     get_ticket_count,
 )
 from helpdesk.api.analytics_utils import get_avg_time_metric
-from helpdesk.utils import agent_only, format_time_difference
+from helpdesk.utils import agent_only, format_time_difference, own_rows
 
 
 @frappe.whitelist()
 @agent_only
 def get_dashboard(reset_layout: bool = False):
-    dashboard = frappe.db.exists("HD Field Layout", {"user": frappe.session.user})
+    dashboard = frappe.db.exists("HD Field Layout", own_rows())
     dashboard_id = None
 
     if not dashboard:
@@ -28,30 +28,45 @@ def get_dashboard(reset_layout: bool = False):
     else:
         dashboard = frappe.db.get_value(
             "HD Field Layout",
-            {"user": frappe.session.user},
+            own_rows(),
             ["name", "layout"],
         )
-        if reset_layout:
+        layout = None if reset_layout else _parse_layout(dashboard[1])
+        if layout is None:
             layout = json.loads(get_default_agent_dashboard())
-        else:
-            layout = json.loads(dashboard[1])
         dashboard_id = dashboard[0]
 
+    layout = _known_charts(layout)
     for chart in layout:
-        method_name = f"get_{chart['chart']}"
-        if hasattr(frappe.get_attr("helpdesk.api.agent_home.agent_home"), method_name):
-            method = getattr(
-                frappe.get_attr("helpdesk.api.agent_home.agent_home"), method_name
-            )
-            chart["data"] = method()
-        else:
-            chart["data"] = None
+        chart["data"] = DASHBOARD_CHARTS[chart["chart"]]()
 
     return {
         "layout": layout,
         "default_layout": get_default_agent_dashboard(),
         "dashboard_id": dashboard_id,
     }
+
+
+def _parse_layout(raw) -> list | None:
+    """The stored layout, or None if it isn't a JSON list."""
+    try:
+        layout = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return layout if isinstance(layout, list) else None
+
+
+def _known_charts(layout: list) -> list:
+    """The layout's entries for known charts, each chart once, so a stored
+    layout can call nothing but the dashboard's own chart functions."""
+    seen = set()
+    charts = []
+    for item in layout:
+        name = item.get("chart") if isinstance(item, dict) else None
+        if isinstance(name, str) and name in DASHBOARD_CHARTS and name not in seen:
+            seen.add(name)
+            charts.append(item)
+    return charts
 
 
 def _resolve_window(period: str):
@@ -701,3 +716,15 @@ def _activity_events(
 def _updated_label(action: str) -> str | None:
     """HD Ticket Activity action text ('set status to Resolved') with a capital first letter."""
     return action[:1].upper() + action[1:] if action else None
+
+
+# The charts get_dashboard may load, by the name a layout stores.
+DASHBOARD_CHARTS = {
+    "agent_tickets": get_agent_tickets,
+    "avg_first_response_time": get_avg_first_response_time,
+    "avg_resolution_time": get_avg_resolution_time,
+    "avg_time_metrics": get_avg_time_metrics,
+    "pending_tickets": get_pending_tickets,
+    "recent_activity": get_recent_activity,
+    "recent_feedback": get_recent_feedback,
+}

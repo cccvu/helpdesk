@@ -371,7 +371,8 @@ class TestHDTicket(FrappeTestCase):
         ticket = frappe.get_doc(get_ticket_obj())
         ticket.insert()
 
-        ticket.assign_agent(non_agent)
+        # Tickets are assigned to agents only.
+        self.assertRaises(frappe.ValidationError, ticket.assign_agent, non_agent)
         notification = frappe.get_all(
             "HD Notification",
             filters={
@@ -381,7 +382,7 @@ class TestHDTicket(FrappeTestCase):
                 "user_from": "Administrator",
             },
         )
-        self.assertEqual(len(notification), 1)
+        self.assertEqual(len(notification), 0)
 
         ticket = frappe.get_doc("HD Ticket", ticket.name)
         ticket.status = "Replied"

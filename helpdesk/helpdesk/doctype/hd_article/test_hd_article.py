@@ -3,6 +3,12 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.api.knowledge_base import get_article
+from helpdesk.test_utils import create_contact, make_agent
+
+KB_CUSTOMER = "kb_visibility_customer@example.com"
+KB_AGENT = "kb_visibility_agent@example.com"
+
 
 class TestHDArticleFeedback(FrappeTestCase):
     def setUp(self):
@@ -89,3 +95,72 @@ class TestHDArticleFeedback(FrappeTestCase):
             },
         )
         self.assertEqual(total, 1)
+
+
+class TestHDArticleVisibility(FrappeTestCase):
+    """Whoever is not an agent sees only published articles."""
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        create_contact("KB Customer", KB_CUSTOMER)
+        make_agent(KB_AGENT)
+        category = frappe.get_doc(
+            {"doctype": "HD Article Category", "category_name": "KB Visibility"}
+        ).insert(ignore_permissions=True)
+        self.published, self.draft = (
+            frappe.get_doc(
+                {
+                    "doctype": "HD Article",
+                    "title": f"KB {status}",
+                    "status": status,
+                    "category": category.name,
+                    "content": "<p>Body</p>",
+                }
+            ).insert(ignore_permissions=True)
+            for status in ("Published", "Draft")
+        )
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def readable(self, user):
+        return {
+            name
+            for name in (self.published.name, self.draft.name)
+            if frappe.has_permission("HD Article", "read", doc=name, user=user)
+        }
+
+    def listed(self, user):
+        frappe.set_user(user)
+        try:
+            return set(
+                frappe.get_list(
+                    "HD Article",
+                    filters={"name": ["in", [self.published.name, self.draft.name]]},
+                    pluck="name",
+                )
+            )
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_non_agent_reads_only_published_articles(self):
+        self.assertEqual(self.readable(KB_CUSTOMER), {self.published.name})
+        self.assertEqual(self.listed(KB_CUSTOMER), {self.published.name})
+
+    def test_agent_reads_every_article(self):
+        both = {self.published.name, self.draft.name}
+        self.assertEqual(self.readable(KB_AGENT), both)
+        self.assertEqual(self.listed(KB_AGENT), both)
+
+    def test_status_is_read_from_the_stored_article(self):
+        doc = frappe.get_doc("HD Article", self.draft.name)
+        doc.status = "Published"
+        self.assertFalse(
+            frappe.has_permission("HD Article", "read", doc=doc, user=KB_CUSTOMER)
+        )
+
+    def test_guest_reads_published_articles_on_the_public_page(self):
+        frappe.set_user("Guest")
+        self.assertEqual(get_article(self.published.name)["title"], "KB Published")
+        with self.assertRaises(frappe.PermissionError):
+            get_article(self.draft.name)

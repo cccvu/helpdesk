@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
-from helpdesk.utils import capture_event
+from helpdesk.utils import capture_event, is_agent, is_agent_manager
 
 
 class HDArticle(Document):
@@ -124,3 +124,24 @@ class HDArticle(Document):
         :return: Generated slug
         """
         return self.title.lower().replace(" ", "-")
+
+
+def can_see_unpublished(user: str) -> bool:
+    return is_agent(user) or is_agent_manager(user)
+
+
+def has_permission(doc, user=None, ptype=None):
+    """Only agents see an article that isn't published. The stored status
+    decides, not one a caller sends with the document."""
+    user = user or frappe.session.user
+    if can_see_unpublished(user):
+        return True
+    stored = doc.name and frappe.db.get_value("HD Article", doc.name, "status")
+    return (stored or doc.get("status")) == "Published"
+
+
+def permission_query(user: str | None = None):
+    user = user or frappe.session.user
+    if can_see_unpublished(user):
+        return None
+    return "`tabHD Article`.`status` = 'Published'"
