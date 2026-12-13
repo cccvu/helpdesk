@@ -1082,3 +1082,40 @@ def get_list_as(user: str, doctype: str, **kwargs) -> list:
         return frappe.get_list(doctype, **kwargs)
     finally:
         frappe.set_user(previous)
+
+
+def assign_as(user: str, doctype: str, name: str, assignees: list[str]):
+    """Assign a document to `assignees` as `user` through
+    frappe.desk.form.assign_to.add, as the desk's assign dialog does. Restores
+    the previous user."""
+    from frappe.desk.form.assign_to import add
+
+    previous = frappe.session.user
+    frappe.set_user(user)
+    try:
+        return add({"doctype": doctype, "name": name, "assign_to": assignees})
+    finally:
+        frappe.set_user(previous)
+
+
+def unassign_as(user: str, doctype: str, name: str, assignee: str):
+    """Remove `assignee`'s assignment of a document as `user` through
+    frappe.desk.form.assign_to.remove. Restores the previous user."""
+    from frappe.desk.form.assign_to import remove
+
+    previous = frappe.session.user
+    frappe.set_user(user)
+    try:
+        return remove(doctype, name, assignee)
+    finally:
+        frappe.set_user(previous)
+
+
+@contextmanager
+def deactivated_agent(agent: str):
+    """Within the block, `agent`'s HD Agent record is inactive."""
+    frappe.db.set_value("HD Agent", agent, "is_active", 0)
+    try:
+        yield agent
+    finally:
+        frappe.db.set_value("HD Agent", agent, "is_active", 1)

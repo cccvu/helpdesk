@@ -9,12 +9,15 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.ticket import assign_ticket_to_agent
 from helpdesk.test_utils import (
+    assign_as,
     create_contact,
     create_user,
+    deactivated_agent,
     insert_as,
     make_agent,
     make_ticket,
     set_value_as,
+    unassign_as,
 )
 
 PORTAL_USER = "rules_portal_user@example.com"
@@ -76,6 +79,65 @@ def feedback_option() -> str:
 
 def assigned(ticket) -> list[str]:
     return [a["name"] for a in ticket.get_assigned_agents() or []]
+
+
+def open_assignees(ticket: str) -> list[str]:
+    return frappe.get_all(
+        "ToDo",
+        filters={
+            "reference_type": "HD Ticket",
+            "reference_name": ticket,
+            "status": "Open",
+        },
+        pluck="allocated_to",
+    )
+
+
+@contextmanager
+def only_rule_assigning(agent: str):
+    """Within the block, one enabled Assignment Rule assigns every new HD
+    Ticket to `agent`, and the other ticket rules are off."""
+    from frappe.cache_manager import clear_doctype_map
+
+    enabled = frappe.get_all(
+        "Assignment Rule",
+        filters={"document_type": "HD Ticket", "disabled": 0},
+        pluck="name",
+    )
+    for name in enabled:
+        frappe.db.set_value("Assignment Rule", name, "disabled", 1)
+    rule = frappe.get_doc(
+        {
+            "doctype": "Assignment Rule",
+            "name": "Rules Auto Assign",
+            "document_type": "HD Ticket",
+            "assign_condition": "1",
+            "rule": "Round Robin",
+            "priority": 0,
+            "description": "Automatic Assignment",
+            "users": [{"user": agent}],
+            "assignment_days": [
+                {"day": day}
+                for day in (
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday",
+                )
+            ],
+        }
+    ).insert(ignore_permissions=True)
+    clear_doctype_map("Assignment Rule", "HD Ticket")
+    try:
+        yield rule
+    finally:
+        frappe.delete_doc("Assignment Rule", rule.name, force=True)
+        for name in enabled:
+            frappe.db.set_value("Assignment Rule", name, "disabled", 0)
+        clear_doctype_map("Assignment Rule", "HD Ticket")
 
 
 class TestHDTicketUpdateRules(FrappeTestCase):
@@ -277,3 +339,117 @@ class TestHDTicketUpdateRules(FrappeTestCase):
         assign_ticket_to_agent(ticket.name)
         frappe.set_user("Administrator")
         self.assertIn(AGENT, assigned(ticket))
+
+    def test_assign_agent_refuses_an_inactive_agent(self):
+        ticket = self.portal_ticket()
+        with deactivated_agent(AGENT2):
+            frappe.set_user(AGENT)
+            with self.assertRaises(frappe.ValidationError):
+                frappe.get_doc("HD Ticket", ticket.name).assign_agent(AGENT2)
+        frappe.set_user("Administrator")
+        self.assertEqual(open_assignees(ticket.name), [])
+
+    # assign_to (the desk's assign dialog and REST clients)
+
+    def test_assign_to_refuses_a_portal_user_as_assignee(self):
+        ticket = self.portal_ticket()
+        with self.assertRaises(frappe.ValidationError):
+            assign_as(AGENT, "HD Ticket", ticket.name, [PORTAL_USER])
+        self.assertEqual(open_assignees(ticket.name), [])
+        self.assertFalse(
+            frappe.db.exists(
+                "DocShare",
+                {"share_doctype": "HD Ticket", "share_name": ticket.name},
+            )
+        )
+
+    def test_assign_to_refuses_an_inactive_agent(self):
+        ticket = self.portal_ticket()
+        with deactivated_agent(AGENT2):
+            with self.assertRaises(frappe.ValidationError):
+                assign_as(AGENT, "HD Ticket", ticket.name, [AGENT2])
+        self.assertEqual(open_assignees(ticket.name), [])
+
+    def test_assign_to_refuses_a_non_agent_who_reads_the_ticket(self):
+        with owner_ticket_role(INTEGRATION_ROLE, INTEGRATION_USER) as user:
+            ticket = insert_as(
+                user,
+                {
+                    "doctype": "HD Ticket",
+                    "subject": "Form",
+                    "raised_by": OTHER_REQUESTER,
+                },
+            )
+            with self.assertRaises(frappe.PermissionError):
+                assign_as(user, "HD Ticket", ticket["name"], [AGENT])
+        self.assertEqual(open_assignees(ticket["name"]), [])
+
+    def test_portal_user_cannot_assign_their_ticket(self):
+        ticket = self.portal_ticket()
+        with self.assertRaises(frappe.PermissionError):
+            assign_as(PORTAL_USER, "HD Ticket", ticket.name, [AGENT])
+        with self.assertRaises(frappe.PermissionError):
+            insert_as(
+                PORTAL_USER,
+                {
+                    "doctype": "ToDo",
+                    "description": "Mine",
+                    "reference_type": "HD Ticket",
+                    "reference_name": ticket.name,
+                    "allocated_to": PORTAL_USER,
+                },
+            )
+        self.assertEqual(open_assignees(ticket.name), [])
+
+    def test_assignment_cannot_be_moved_to_a_non_agent(self):
+        ticket = self.portal_ticket()
+        assign_as(AGENT, "HD Ticket", ticket.name, [AGENT])
+        todo = frappe.get_value(
+            "ToDo",
+            {"reference_name": ticket.name, "allocated_to": AGENT, "status": "Open"},
+        )
+        with self.assertRaises(frappe.ValidationError):
+            set_value_as(AGENT, "ToDo", todo, {"allocated_to": PORTAL_USER})
+        self.assertEqual(open_assignees(ticket.name), [AGENT])
+
+    def test_assign_to_assigns_an_active_agent(self):
+        ticket = self.portal_ticket()
+        assign_as(AGENT, "HD Ticket", ticket.name, [AGENT2])
+        self.assertEqual(open_assignees(ticket.name), [AGENT2])
+
+    def test_administrator_assigns_through_assign_to(self):
+        ticket = self.portal_ticket()
+        assign_as("Administrator", "HD Ticket", ticket.name, ["Administrator"])
+        self.assertEqual(open_assignees(ticket.name), ["Administrator"])
+
+    def test_agent_unassigns_a_deactivated_agent(self):
+        ticket = self.portal_ticket()
+        assign_as(AGENT, "HD Ticket", ticket.name, [AGENT2])
+        with deactivated_agent(AGENT2):
+            unassign_as(AGENT, "HD Ticket", ticket.name, AGENT2)
+        self.assertEqual(open_assignees(ticket.name), [])
+
+    def test_assignment_rule_assigns_a_ticket_a_non_agent_inserts(self):
+        with only_rule_assigning(AGENT) as rule:
+            with owner_ticket_role(INTEGRATION_ROLE, INTEGRATION_USER) as user:
+                ticket = insert_as(
+                    user,
+                    {
+                        "doctype": "HD Ticket",
+                        "subject": "Form",
+                        "raised_by": OTHER_REQUESTER,
+                    },
+                )
+            self.assertEqual(
+                frappe.get_all(
+                    "ToDo",
+                    filters={
+                        "reference_type": "HD Ticket",
+                        "reference_name": ticket["name"],
+                        "status": "Open",
+                    },
+                    fields=["allocated_to", "assignment_rule"],
+                ),
+                [{"allocated_to": AGENT, "assignment_rule": rule.name}],
+            )
+

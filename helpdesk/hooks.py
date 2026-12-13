@@ -117,7 +117,10 @@ doc_events = {
         "before_insert": "helpdesk.extends.notification_log.before_insert",
     },
     "ToDo": {
-        "validate": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+        "validate": [
+            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.check_ticket_assignment",
+        ],
         "on_trash": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
     },
     "Comment": {

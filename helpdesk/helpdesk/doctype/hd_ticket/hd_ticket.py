@@ -589,8 +589,8 @@ class HDTicket(Document):
         refuse_ticket_readers()
         if not is_agent():
             frappe.throw(_("Only agents can assign tickets"), frappe.PermissionError)
-        if not frappe.db.exists("HD Agent", agent):
-            frappe.throw(_("Tickets can only be assigned to agents"))
+        if not is_active_agent(agent):
+            frappe.throw(_("Tickets can only be assigned to active agents"))
         assign({"assign_to": [agent], "doctype": "HD Ticket", "name": self.name})
 
         if frappe.session.user != agent:
@@ -1607,6 +1607,13 @@ def is_portal_user(user: str | None = None) -> bool:
     return frappe.db.get_value("User", user, "user_type") == "Website User"
 
 
+def is_active_agent(user: str | None) -> bool:
+    """Whether `user` has an active HD Agent record."""
+    return bool(user) and bool(
+        frappe.db.exists("HD Agent", {"name": user, "is_active": 1})
+    )
+
+
 def refuse_ticket_readers():
     """Refuse a ticket reader a method that acts on a ticket it may only read:
     Frappe runs a document's whitelisted methods for anyone who may read it."""
@@ -1622,6 +1629,28 @@ def refuse_ticket_reader_activity(doc, method=None):
     reference = doc.reference_type if doc.doctype == "ToDo" else doc.reference_doctype
     if reference in ("HD Ticket", "Communication"):
         refuse_ticket_readers()
+
+
+def check_ticket_assignment(doc, method=None):
+    """Only agents assign a ticket, and only to an active agent. Frappe lets
+    anyone who may read a document assign it to anyone, and shares it with an
+    assignee who can't read it (frappe.desk.form.assign_to._add).
+
+    assign_to inserts every ToDo with ignore_permissions, so that flag can't
+    mark a system flow; Assignment Rules set their own flag
+    (helpdesk.overrides.assignment_rule). A status change (unassign, close)
+    isn't checked."""
+    if doc.reference_type != "HD Ticket":
+        return
+    moved = ("allocated_to", "reference_type", "reference_name")
+    if not doc.is_new() and not any(doc.has_value_changed(f) for f in moved):
+        return
+    if frappe.flags.in_assignment_rule or frappe.flags.in_install or is_admin():
+        return
+    if not is_agent():
+        frappe.throw(_("Only agents can assign tickets"), frappe.PermissionError)
+    if not is_active_agent(doc.allocated_to):
+        frappe.throw(_("Tickets can only be assigned to active agents"))
 
 
 def ticket_reader_file_permission(doc, ptype=None, user=None, debug=False):
