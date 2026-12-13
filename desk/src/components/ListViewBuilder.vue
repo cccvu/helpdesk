@@ -161,40 +161,35 @@
         </ListRowItem>
       </ListRows>
     </div>
-    <!-- On phones the banner is pinned to the viewport and fits it (issue 174). -->
-    <div
+    <ListSelectBanner
       v-if="options.showSelectBanner"
-      class="max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-[3]"
+      class="max-sm:!min-w-0 max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap"
     >
-      <ListSelectBanner
-        class="max-sm:!min-w-0 max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap"
-      >
-        <template #actions="{ selections, unselectAll }">
-          <div class="flex items-center gap-1">
+      <template #actions="{ selections, unselectAll }">
+        <div class="flex items-center gap-1">
+          <Button
+            v-for="action in selectBannerOptions(selections, unselectAll, true)"
+            :key="action.label"
+            :label="action.label"
+            :icon-left="action.icon"
+            variant="ghost"
+            @click="action.onClick"
+          />
+          <Dropdown :options="selectBannerOptions(selections, unselectAll)">
             <Button
-              v-for="action in selectBannerOptions(selections, unselectAll, true)"
-              :key="action.label"
-              :label="action.label"
-              :icon-left="action.icon"
+              icon="lucide-more-horizontal"
               variant="ghost"
-              @click="action.onClick"
+              :label="__('More actions')"
             />
-            <Dropdown :options="selectBannerOptions(selections, unselectAll)">
-              <Button
-                icon="lucide-more-horizontal"
-                variant="ghost"
-                :label="__('More actions')"
-              />
-            </Dropdown>
-          </div>
-        </template>
-      </ListSelectBanner>
-    </div>
+          </Dropdown>
+        </div>
+      </template>
+    </ListSelectBanner>
   </ListView>
 
   <!-- List Footer -->
   <div
-    class="p-20 border-t sm:px-5 px-3 py-2 max-sm:pb-24"
+    class="p-20 border-t sm:px-5 px-3 py-2"
     v-if="list.data?.data.length > 0"
   >
     <ListFooter
