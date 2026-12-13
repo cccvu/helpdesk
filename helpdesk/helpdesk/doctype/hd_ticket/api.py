@@ -9,7 +9,7 @@ from frappe.utils import get_user_info_for_avatar, now_datetime
 from frappe.utils.caching import redis_cache
 from pypika import Criterion, Order
 
-from helpdesk.api.doc import handle_at_me_support
+from helpdesk.api.doc import handle_at_me_support, handle_exact_assign_filter
 from helpdesk.consts import DEFAULT_TICKET_TEMPLATE
 from helpdesk.helpdesk.doctype.hd_form_script.hd_form_script import get_form_script
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_rendered_banner_msg
@@ -634,7 +634,9 @@ def get_navigation_filters(ticket: str, current_view: str = None):
     # Custom filter "__assigned_on" is not available in any doctype
     conditions = [c for c in conditions if c[0] != "__assigned_on"]
     conditions.append(["name", "!=", ticket])
-    return handle_at_me_support(conditions)
+    # In get_list_data's order: prev/next step through the listed tickets
+    # (issue 184).
+    return handle_exact_assign_filter(handle_at_me_support(conditions), "HD Ticket")
 
 
 def _get_view_filters(current_view: str | None) -> dict | list:

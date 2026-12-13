@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe import _
 from frappe.desk.form.assign_to import set_status
@@ -5,6 +7,7 @@ from frappe.model import get_permitted_fields, no_value_fields
 from frappe.model.document import get_controller
 from frappe.utils import create_batch, cstr
 from frappe.utils.caching import redis_cache
+from frappe.utils.data import make_filter_tuple
 from pypika import Criterion
 
 from helpdesk.api.dashboard import COUNT_NAME
@@ -113,6 +116,8 @@ def get_list_data(
     if group_by_field and group_by_field not in rows:
         rows.append(group_by_field)
 
+    filters = handle_exact_assign_filter(filters, doctype)
+
     rows.append("name") if "name" not in rows else rows
     if doctype == "HD Ticket":
         rows.append("_seen") if "_seen" not in rows else rows
@@ -181,7 +186,7 @@ def get_list_data(
                 options = [u for u in options if u]
                 options = [category_name for category_name in options if category_name]
                 # a Link value is labelled with its target's title when the user
-                # may read it (Frappe's link-title rules), otherwise with itself
+                # may select it (Frappe's link-title rules), otherwise with itself
                 titles = {}
                 if link_doctype and (title_field := get_link_title_field(link_doctype)):
                     titles = {
@@ -257,8 +262,8 @@ def get_link_title_field(doctype: str) -> str | None:
     name or the user may not read the title.
 
     Backport of Frappe develop's `frappe.desk.link_title.get_link_title_field`
-    (the `select` check, frappe/frappe PR #43391; version-16's copy checks
-    `read`); import it from there once the pinned Frappe ships it. Unlike
+    (the `select` check, frappe/frappe PR #43391); import it from there once
+    the pinned Frappe ships it. Unlike
     upstream, it also returns None for an empty doctype, a missing one
     (clearing the queued message, as v15's `get_link_title` does), and a
     doctype whose titles `frappe.get_list` can't read.
@@ -286,7 +291,7 @@ def get_link_title_field(doctype: str) -> str | None:
 
 def get_link_titles(doctype: str, title_field: str, names: set) -> dict:
     """
-    Titles of the documents among `names` the user may read, keyed by name.
+    Titles of the documents among `names` the user may select, keyed by name.
 
     Backport of Frappe develop's `frappe.desk.link_title.get_link_titles`.
     """
@@ -597,27 +602,120 @@ def handle_at_me_support(filters):
     # Converts @me in filters to current user
     if isinstance(filters, dict):
         for key in filters:
-            _replace_at_me(filters, key)
+            _replace_at_me(filters, key, key)
         return filters
     for condition in filters:
         if isinstance(condition, list) and condition:
-            _replace_at_me(condition, len(condition) - 1)
+            # [field, op, value] or [doctype, field, op, value]
+            field = condition[-3] if len(condition) >= 3 else None
+            _replace_at_me(condition, len(condition) - 1, field)
     return filters
 
 
-def _replace_at_me(container, key):
+def _replace_at_me(container, key, field):
     value = container[key]
     if isinstance(value, list):
-        if "@me" in value:
-            value[value.index("@me")] = frappe.session.user
-        elif "%@me%" in value:
-            index = [i for i, v in enumerate(value) if v == "%@me%"]
-            for i in index:
-                value[i] = "%" + frappe.session.user + "%"
-    elif value == "@me":
-        container[key] = frappe.session.user
-    elif value == "%@me%":
-        container[key] = "%" + frappe.session.user + "%"
+        for i, v in enumerate(value):
+            value[i] = _resolve_at_me(v, field)
+    else:
+        container[key] = _resolve_at_me(value, field)
+
+
+def _resolve_at_me(value, field):
+    user = frappe.session.user
+    if value == "@me":
+        return user
+    # _assign is a JSON list of quoted names, so the legacy form there (the
+    # standard views store it) means "assigned to me" too (JS twin:
+    # desk/src/components/view-controls/filter/assignee.js; issue 184).
+    if value == '%"@me"%' or (value == "%@me%" and field == "_assign"):
+        return '%"' + user + '"%'
+    if value == "%@me%":
+        return "%" + user + "%"
+    return value
+
+
+def handle_exact_assign_filter(filters, doctype):
+    """
+    Turn each `_assign` LIKE or NOT LIKE on '%"<user>"%' (one exact assignee)
+    that LIKE alone can't keep exact into a `name` IN or NOT IN the documents
+    assigned to exactly that user, and return the filters as a list. `_`
+    matches any character and Frappe's filters can't escape it (issue 184).
+    """
+    conditions = (
+        [make_filter_tuple(doctype, key, value) for key, value in filters.items()]
+        if isinstance(filters, dict)
+        else filters
+    )
+    if not any(_exact_assignee(c, doctype) for c in conditions):
+        return filters
+    narrowed = []
+    for condition in conditions:
+        exact = _exact_assignee(condition, doctype)
+        if exact is None:
+            narrowed.append(condition)
+            continue
+        operator, user = exact
+        names = _names_assigned_exactly(doctype, user)
+        # An empty IN matches nothing and an empty NOT IN everything: Frappe
+        # writes both as ('').
+        narrowed.append(["name", "in" if operator == "like" else "not in", names])
+    return narrowed
+
+
+def _exact_assignee(condition, doctype):
+    """(operator, user) when `condition` is an exact-assignee LIKE that needs
+    the lookup, else None."""
+    if not isinstance(condition, (list, tuple)) or len(condition) not in (3, 4):
+        return None
+    if len(condition) == 4 and condition[0] != doctype:
+        return None
+    field, operator, value = condition[-3:]
+    operator = str(operator).strip().lower()
+    if field != "_assign" or operator not in ("like", "not like"):
+        return None
+    if not isinstance(value, str) or len(value) < 5:
+        return None
+    if not (value.startswith('%"') and value.endswith('"%')):
+        return None
+    user = value[2:-2]
+    if '"' in user or "%" in user:
+        return None
+    # Between the quotes, LIKE is already exact for ASCII without `_` or `\`
+    # (the collation ignores case, as _assignees does): no lookup (issue 184).
+    if user.isascii() and "_" not in user and "\\" not in user:
+        return None
+    return operator, user
+
+
+def _names_assigned_exactly(doctype, user):
+    """
+    Every document the caller may read whose `_assign` holds `user`, compared
+    as Frappe compares user names, ignoring case. The LIKE only narrows the
+    rows to parse; it may match more. A name that is no User holds nothing,
+    so a run of `_` can't make it parse every assignee (issue 184).
+    """
+    if not frappe.db.exists("User", user):
+        return []
+    rows = frappe.get_list(
+        doctype,
+        filters=[["_assign", "like", f'%"{user}"%']],
+        fields=["name", "_assign"],
+        as_list=True,
+        limit_page_length=0,
+    )
+    user = user.lower()
+    return [name for name, assign in rows if user in _assignees(assign)]
+
+
+def _assignees(value):
+    try:
+        names = json.loads(value)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(names, list):
+        return set()
+    return {name.lower() for name in names if isinstance(name, str)}
 
 
 def handle_assigned_on_filter(filters, doctype):

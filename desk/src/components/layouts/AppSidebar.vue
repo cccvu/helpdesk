@@ -82,11 +82,12 @@
                     <Button
                       variant="ghost"
                       icon="lucide-more-horizontal"
+                      :label="__('View actions')"
                       class="me-1 !size-6 rounded !text-ink-gray-7"
                       :class="
                         open
                           ? 'opacity-100'
-                          : 'opacity-0 group-hover/sidebar-item:opacity-100'
+                          : 'opacity-0 focus-visible:opacity-100 group-hover/sidebar-item:opacity-100'
                       "
                       @click.stop
                     />

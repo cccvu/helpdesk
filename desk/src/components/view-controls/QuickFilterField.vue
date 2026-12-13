@@ -12,7 +12,7 @@
     class="form-control cursor-pointer [&_select]:cursor-pointer w-36"
     type="select"
     :model-value="props.value || undefined"
-    :options="filter.options"
+    :options="selectOptions"
     :placeholder="filter.label"
     @update:modelValue="(v) => updateFilter(filter, v || '')"
   />
@@ -44,6 +44,8 @@
 import { Link } from "@/components";
 import { useDebounceFn } from "@vueuse/core";
 import { DatePicker, DateTimePicker, FormControl, TextInput } from "frappe-ui";
+import { computed, inject } from "vue";
+import { formatFilterValueKey } from "./filter/filter";
 
 const props = defineProps({
   filter: {
@@ -57,6 +59,20 @@ const props = defineProps({
 });
 
 const emit = defineEmits(["applyQuickFilter"]);
+
+const formatFilterValue = inject(formatFilterValueKey, undefined);
+
+// Select values are labelled like the filter popover does; the empty
+// "no filter" option keeps its blank label.
+const selectOptions = computed(() => {
+  const options = props.filter.options;
+  if (!formatFilterValue || !Array.isArray(options)) return options;
+  return options.map((option) => {
+    const value = typeof option === "string" ? option : option?.value;
+    if (!value) return option;
+    return { label: formatFilterValue(props.filter.name, value), value };
+  });
+});
 
 const debouncedFn = useDebounceFn((f, value) => {
   emit("applyQuickFilter", f, value);

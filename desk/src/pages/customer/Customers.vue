@@ -46,6 +46,7 @@ const hasActiveFilters = computed(
 const options = computed(() => {
   return {
     doctype: "HD Customer",
+    title: __("Customers"),
     selectable: true,
     showSelectBanner: true,
     columnConfig: {

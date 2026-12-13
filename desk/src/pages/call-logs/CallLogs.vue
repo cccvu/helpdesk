@@ -46,6 +46,7 @@ import CallLogDetailModal from "./CallLogDetailModal.vue";
 import CallLogModal from "./CallLogModal.vue";
 import { statusColorMap, statusLabelMap } from "./utils";
 import { PhoneIcon } from "@/components/icons";
+import { __ } from "@/translation";
 
 const showCallLogModal = ref(false);
 const showCallLogDetailModal = ref(false);
@@ -56,6 +57,7 @@ const listViewRef = ref(null);
 const options = computed(() => {
   return {
     doctype: "TP Call Log",
+    title: __("Call Logs"),
     selectable: true,
     showSelectBanner: true,
     emptyState: {

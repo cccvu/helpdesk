@@ -22,7 +22,7 @@
               name: 'TicketAgent',
               params: { ticketId: String(activity.name) },
             }"
-            class="flex items-center gap-3 px-2 py-3 text-sm hover:bg-surface-sidebar rounded"
+            class="flex items-center gap-3 px-2 py-3 text-sm hover:bg-surface-gray-1 rounded"
           >
             <component
               :is="iconFor(activity.activity_type)"

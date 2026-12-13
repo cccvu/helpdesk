@@ -1,12 +1,14 @@
 import { HDTicketStatus } from "@/types/doctypes";
 import { createListResource } from "frappe-ui";
 import { defineStore } from "pinia";
+import { findStatus } from "./ticketStatusLookup.js";
 
 export const useTicketStatusStore = defineStore("ticketStatus", () => {
   const statuses = createListResource({
     doctype: "HD Ticket Status",
     cache: ["HD Ticket Status", "list"],
     fields: [
+      "name",
       "label_agent",
       "label_customer",
       "order",
@@ -30,10 +32,7 @@ export const useTicketStatusStore = defineStore("ticketStatus", () => {
   });
 
   function getStatus(label: string): HDTicketStatus | undefined {
-    return statuses.data?.find(
-      (s: HDTicketStatus) =>
-        s.label_agent === label || s.label_customer === label
-    );
+    return findStatus(statuses.data, label);
   }
   const colorMap = {
     Green: ["text-ink-green-6", "bg-surface-green-2"],

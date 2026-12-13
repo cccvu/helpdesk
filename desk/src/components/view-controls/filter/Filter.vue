@@ -47,8 +47,8 @@
                     >
                       <Button
                         variant="ghost"
-                        :label="filterSummary(filter)"
-                        :tooltip="filterSummary(filter)"
+                        :label="filterSummary(filter, formatFilterValue)"
+                        :tooltip="filterSummary(filter, formatFilterValue)"
                         class="!h-full min-w-0 flex-1 !justify-start !px-0 hover:!bg-transparent !pl-1.5"
                         @click="editFilter(filter)"
                       >
@@ -151,12 +151,13 @@ import { useShortcut } from "@/composables/shortcuts";
 import { __ } from "@/translation";
 import { useEventListener } from "@vueuse/core";
 import { Button, Popover } from "frappe-ui";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import {
   ActiveFilter,
   fieldIcon,
   FilterField,
   filterSummary,
+  formatFilterValueKey,
   useFilter,
 } from "./filter";
 import FilterFieldList from "./FilterFieldList.vue";
@@ -171,6 +172,8 @@ const {
   removeFilter,
   clearFilters,
 } = useFilter();
+
+const formatFilterValue = inject(formatFilterValueKey, undefined);
 
 const step = ref<"overview" | "fields" | "value">("fields");
 const selectedField = ref<FilterField | null>(null);

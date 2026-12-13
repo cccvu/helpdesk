@@ -2,10 +2,15 @@
   <!--
     frappe-ui's ListHeader, with a named select-all that shows when only some
     rows are selected (indeterminate). Uses the same grid as ListViewRow, so
-    header and row columns line up.
+    header and row columns line up; it is the table's first row (issue 171).
+    Below 640 px rows wrap instead of using columns: the column headers are
+    screen-reader only and select-all is the bar's one visible item (issue 174).
   -->
   <div
-    class="mb-2 grid items-center gap-4 rounded bg-surface-gray-2 p-2"
+    role="row"
+    aria-rowindex="1"
+    class="mb-2 grid items-center gap-4 rounded bg-surface-gray-2 p-2 max-sm:flex"
+    :class="!list.options.selectable && 'max-sm:sr-only'"
     :style="{
       gridTemplateColumns: gridTemplateColumns(
         list.columns,
@@ -13,22 +18,29 @@
       ),
     }"
   >
-    <label
-      v-if="list.options.selectable"
-      class="flex w-fit cursor-pointer items-center"
-      @click="onSelectAllClick"
-    >
-      <Checkbox
-        :modelValue="list.allRowsSelected"
-        :indeterminate="list.selections.size > 0 && !list.allRowsSelected"
-        class="cursor-pointer"
-      />
-      <span class="sr-only">{{ __("Select all rows on this page") }}</span>
-    </label>
+    <div v-if="list.options.selectable" role="columnheader">
+      <label
+        class="flex w-fit cursor-pointer items-center [@media(pointer:coarse)]:min-h-6 [@media(pointer:coarse)]:min-w-6"
+        @click="onSelectAllClick"
+      >
+        <Checkbox
+          :modelValue="list.allRowsSelected"
+          :indeterminate="list.selections.size > 0 && !list.allRowsSelected"
+          class="cursor-pointer"
+        />
+        <span
+          class="sr-only max-sm:not-sr-only max-sm:ms-2 max-sm:text-sm max-sm:text-ink-gray-7"
+        >
+          {{ __("Select all rows on this page") }}
+        </span>
+      </label>
+    </div>
     <slot>
       <ListHeaderItem
         v-for="column in list.columns"
         :key="column.key"
+        role="columnheader"
+        class="max-sm:sr-only"
         :item="column"
         @columnWidthUpdated="(payload) => emit('columnWidthUpdated', payload)"
       />

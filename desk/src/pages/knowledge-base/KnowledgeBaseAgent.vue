@@ -388,12 +388,11 @@ function resetState() {
 const options = computed(() => {
   return {
     doctype: "HD Article",
+    title: __("Knowledge Base"),
     selectable: true,
     view: {
       view_type: "group_by",
       group_by_field: "category",
-      label_doc: "HD Article Category",
-      label_field: "category_name",
     },
     columnConfig: {
       title: {

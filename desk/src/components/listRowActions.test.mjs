@@ -7,15 +7,19 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  FILTER_BUTTON_CLASS,
   FILTER_TYPES,
+  ROW_PEEK_ATTRS,
   cellAction,
   cellCondition,
   gridTemplateColumns,
   isEmptyValue,
+  openRowLink,
   parseAssignees,
   resolveTitleKey,
+  rowCellActions,
   rowClickIntent,
-  trimSelections,
+  staleSelections,
   valueClickIntent,
 } from "./listRowActions.js";
 
@@ -228,16 +232,16 @@ describe("cellCondition", () => {
     assert.deepEqual(cellCondition(avatar, value, { assignee: "b@x" }), [
       "_assign",
       "LIKE",
-      "%b@x%",
+      '%"b@x"%',
     ]);
     assert.deepEqual(
       cellCondition(avatar, [{ name: "a@x" }], { assignee: "a@x" }),
-      ["_assign", "LIKE", "%a@x%"]
+      ["_assign", "LIKE", '%"a@x"%']
     );
     assert.deepEqual(cellCondition(avatar, ["a@x"], { assignee: "a@x" }), [
       "_assign",
       "LIKE",
-      "%a@x%",
+      '%"a@x"%',
     ]);
   });
 
@@ -250,7 +254,7 @@ describe("cellCondition", () => {
     assert.deepEqual(cellCondition(avatar, value, { assignee: "a@x" }), [
       "_assign",
       "LIKE",
-      "%a@x%",
+      '%"a@x"%',
     ]);
   });
 
@@ -273,26 +277,47 @@ describe("valueClickIntent", () => {
     ["ctrl+alt", { ctrlKey: true, altKey: true }],
   ];
   const POINTERS = ["touch", "mouse", "pen", undefined];
+  // The interaction spec, written out: [button, modifiers, intent for each
+  // of POINTERS].
+  const EXPECTED = [
+    [0, "none", ["open", "filter", "filter", "filter"]],
+    [0, "meta", ["open", "new-tab", "new-tab", "new-tab"]],
+    [0, "ctrl", ["open", "new-tab", "new-tab", "new-tab"]],
+    [0, "shift", ["open", "ignore", "ignore", "ignore"]],
+    [0, "alt", ["open", "ignore", "ignore", "ignore"]],
+    [0, "meta+shift", ["open", "new-tab", "new-tab", "new-tab"]],
+    [0, "ctrl+alt", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "none", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "meta", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "ctrl", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "shift", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "alt", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "meta+shift", ["open", "new-tab", "new-tab", "new-tab"]],
+    [1, "ctrl+alt", ["open", "new-tab", "new-tab", "new-tab"]],
+    [2, "none", ["open", "ignore", "ignore", "ignore"]],
+    [2, "meta", ["open", "ignore", "ignore", "ignore"]],
+    [2, "ctrl", ["open", "ignore", "ignore", "ignore"]],
+    [2, "shift", ["open", "ignore", "ignore", "ignore"]],
+    [2, "alt", ["open", "ignore", "ignore", "ignore"]],
+    [2, "meta+shift", ["open", "ignore", "ignore", "ignore"]],
+    [2, "ctrl+alt", ["open", "ignore", "ignore", "ignore"]],
+  ];
 
-  /** @returns {string} the expected intent, from the interaction spec */
-  function expected(button, mods, pointer) {
-    if (pointer === "touch") return "open";
-    if (button === 1) return "new-tab";
-    if (button !== 0) return "ignore";
-    if (mods.metaKey || mods.ctrlKey) return "new-tab";
-    if (mods.shiftKey || mods.altKey) return "ignore";
-    return "filter";
-  }
+  test("the table covers every button and modifier", () => {
+    assert.equal(EXPECTED.length, 3 * MODIFIERS.length);
+  });
 
-  for (const button of [0, 1, 2]) {
-    for (const [label, mods] of MODIFIERS) {
-      for (const pointer of POINTERS) {
-        const want = expected(button, mods, pointer);
-        test(`button ${button}, ${label}, ${pointer} → ${want}`, () => {
-          assert.equal(valueClickIntent({ button, ...mods }, pointer), want);
-        });
-      }
-    }
+  const mods = Object.fromEntries(MODIFIERS);
+  for (const [button, label, intents] of EXPECTED) {
+    POINTERS.forEach((pointer, i) => {
+      const want = intents[i];
+      test(`button ${button}, ${label}, ${pointer} → ${want}`, () => {
+        assert.equal(
+          valueClickIntent({ button, ...mods[label] }, pointer),
+          want
+        );
+      });
+    });
   }
 
   test("spot checks of the spec", () => {
@@ -336,7 +361,7 @@ describe("rowClickIntent", () => {
   }
 });
 
-describe("trimSelections", () => {
+describe("staleSelections", () => {
   const flat = [{ name: "1" }, { name: "2" }, { name: "3" }];
   const grouped = [
     { group: { label: "Draft" }, rows: [{ name: "1" }, { name: "2" }] },
@@ -349,38 +374,38 @@ describe("trimSelections", () => {
     ["grouped", grouped],
   ]) {
     test(`${label}: names no longer in the rows`, () => {
-      assert.deepEqual(trimSelections(new Set(["2", "5", "4"]), rows), [
+      assert.deepEqual(staleSelections(new Set(["2", "5", "4"]), rows), [
         "5",
         "4",
       ]);
     });
     test(`${label}: nothing when every selection is shown`, () => {
-      assert.deepEqual(trimSelections(new Set(["1", "3"]), rows), []);
+      assert.deepEqual(staleSelections(new Set(["1", "3"]), rows), []);
     });
     test(`${label}: empty selection`, () => {
-      assert.deepEqual(trimSelections(new Set(), rows), []);
+      assert.deepEqual(staleSelections(new Set(), rows), []);
     });
   }
 
   test("no rows: every selection", () => {
-    assert.deepEqual(trimSelections(new Set(["1", "2"]), []), ["1", "2"]);
+    assert.deepEqual(staleSelections(new Set(["1", "2"]), []), ["1", "2"]);
   });
 
   test("an array selection works too", () => {
-    assert.deepEqual(trimSelections(["1", "9"], flat), ["9"]);
+    assert.deepEqual(staleSelections(["1", "9"], flat), ["9"]);
   });
 
   test("a custom row key", () => {
     const rows = [{ id: "a" }, { id: "b" }];
-    assert.deepEqual(trimSelections(new Set(["a", "c"]), rows, "id"), ["c"]);
+    assert.deepEqual(staleSelections(new Set(["a", "c"]), rows, "id"), ["c"]);
     assert.deepEqual(
-      trimSelections(new Set(["a", "c"]), [{ group: "g", rows }], "id"),
+      staleSelections(new Set(["a", "c"]), [{ group: "g", rows }], "id"),
       ["c"]
     );
   });
 
   test("names are compared exactly", () => {
-    assert.deepEqual(trimSelections(new Set(["1"]), [{ name: 1 }]), ["1"]);
+    assert.deepEqual(staleSelections(new Set(["1"]), [{ name: 1 }]), ["1"]);
   });
 });
 
@@ -428,6 +453,147 @@ describe("gridTemplateColumns", () => {
     assert.equal(
       gridTemplateColumns([{ width: 2 }, { width: "8rem" }, {}], false),
       "2fr 8rem 1fr"
+    );
+  });
+});
+
+describe("rowCellActions", () => {
+  const columns = [
+    { key: "subject", type: "Data" },
+    { key: "status", type: "Select" },
+    { key: "_assign", type: "MultipleAvatar" },
+    { key: "modified", type: "Datetime" },
+  ];
+  const opts = { titleKey: "subject", inlineFilters: true };
+
+  test("one action per column, as cellAction gives it", () => {
+    const row = { subject: "Hi", status: "Open", _assign: '["a@x"]' };
+    assert.deepEqual(rowCellActions(columns, row, opts), {
+      subject: "title",
+      status: "filter",
+      _assign: "filter",
+      modified: "none",
+    });
+  });
+
+  test("empty values and inline filters off", () => {
+    const row = { subject: "", status: "", _assign: "[]" };
+    assert.deepEqual(rowCellActions(columns, row, opts), {
+      subject: "title",
+      status: "none",
+      _assign: "none",
+      modified: "none",
+    });
+    assert.deepEqual(
+      rowCellActions(
+        columns,
+        { status: "Open" },
+        { ...opts, inlineFilters: false }
+      ),
+      { subject: "title", status: "none", _assign: "none", modified: "none" }
+    );
+  });
+});
+
+describe("ROW_PEEK_ATTRS and FILTER_BUTTON_CLASS", () => {
+  test("peek attrs: the marker the row fallback reads, above the row link", () => {
+    assert.deepEqual(
+      { ...ROW_PEEK_ATTRS },
+      {
+        "data-row-peek": "",
+        class: "relative z-[2]",
+      }
+    );
+    assert.ok(Object.isFrozen(ROW_PEEK_ATTRS));
+  });
+
+  const classes = new Set(FILTER_BUTTON_CLASS.split(/\s+/));
+  test("the filter pill sits above the row link", () => {
+    for (const c of ["relative", "z-[2]"]) assert.ok(classes.has(c), c);
+  });
+  test("its hover still shows on a selected row's gray-3 hover", () => {
+    assert.ok(classes.has("hover:bg-surface-gray-4"));
+    assert.ok(classes.has("active:bg-surface-gray-5"));
+    assert.ok(!classes.has("hover:bg-surface-gray-3"));
+  });
+  test("its focus ring is outside the text", () => {
+    assert.ok(classes.has("focus-visible:ring-2"));
+    assert.ok(classes.has("focus-visible:ring-offset-1"));
+    assert.ok(![...classes].some((c) => c.includes("ring-inset")));
+  });
+});
+
+describe("openRowLink", () => {
+  function fakeLink(href) {
+    const link = {
+      clicks: 0,
+      click() {
+        link.clicks += 1;
+      },
+    };
+    if (href !== undefined) link.href = href;
+    return link;
+  }
+  function recorder() {
+    const calls = [];
+    return { calls, open: (...args) => calls.push(args) };
+  }
+
+  test("open clicks the link, anchor or button", () => {
+    for (const href of ["http://x/t/1", undefined]) {
+      const link = fakeLink(href);
+      const r = recorder();
+      assert.equal(openRowLink(link, "open", r.open), true);
+      assert.equal(link.clicks, 1);
+      assert.deepEqual(r.calls, []);
+    }
+  });
+
+  test("new-tab opens an anchor's href, without opener", () => {
+    const link = fakeLink("http://x/t/1");
+    const r = recorder();
+    assert.equal(openRowLink(link, "new-tab", r.open), true);
+    assert.deepEqual(r.calls, [["http://x/t/1", "_blank", "noopener"]]);
+    assert.equal(link.clicks, 0);
+  });
+
+  test("new-tab on a button link (no URL) does nothing", () => {
+    for (const href of [undefined, ""]) {
+      const link = fakeLink(href);
+      const r = recorder();
+      assert.equal(openRowLink(link, "new-tab", r.open), false);
+      assert.deepEqual(r.calls, []);
+      assert.equal(link.clicks, 0);
+    }
+  });
+
+  test("other intents and a missing link do nothing", () => {
+    for (const intent of ["ignore", "filter", undefined]) {
+      const link = fakeLink("http://x/t/1");
+      const r = recorder();
+      assert.equal(openRowLink(link, intent, r.open), false);
+      assert.equal(link.clicks, 0);
+      assert.deepEqual(r.calls, []);
+    }
+    for (const link of [null, undefined]) {
+      assert.equal(
+        openRowLink(link, "open", () => assert.fail()),
+        false
+      );
+      assert.equal(
+        openRowLink(link, "new-tab", () => assert.fail()),
+        false
+      );
+    }
+  });
+});
+
+describe("cellCondition on assignees", () => {
+  test("an avatar filters on exactly its assignee", () => {
+    const column = { key: "_assign", type: "MultipleAvatar" };
+    assert.deepEqual(
+      cellCondition(column, '["e5_a@x.org"]', { assignee: "e5_a@x.org" }),
+      ["_assign", "LIKE", '%"e5_a@x.org"%']
     );
   });
 });

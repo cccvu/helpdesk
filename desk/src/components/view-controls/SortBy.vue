@@ -17,159 +17,177 @@
       </Button>
     </template>
   </Autocomplete>
-  <NestedPopover v-else>
-    <template #target="{ open }">
-      <Button v-if="sortValues.size > 1" :label="'Sort'">
-        <template v-if="hideLabel" #icon>
-          <SortIcon class="h-4" />
-        </template>
-        <template v-else #prefix><SortIcon class="h-4" /></template>
-        <template v-if="sortValues?.size" #suffix>
-          <div
-            class="flex h-5 w-5 items-center justify-center rounded-[5px] bg-surface-base pt-px text-xs-medium text-ink-gray-8 shadow-sm"
-          >
-            {{ sortValues.size }}
-          </div>
-        </template>
-      </Button>
-      <div v-else class="flex items-center justify-center">
-        <Button
-          v-if="sortValues.size"
-          class="rounded-e-none border-e"
-          @click.stop="
-            () => {
-              Array.from(sortValues)[0].direction =
-                Array.from(sortValues)[0].direction == 'asc' ? 'desc' : 'asc';
-              apply();
-            }
-          "
-        >
-          <AscendingIcon
-            v-if="Array.from(sortValues)[0].direction == 'asc'"
-            class="h-4"
-          />
-          <DescendingIcon v-else class="h-4" />
-        </Button>
-        <Button
-          :label="getSortLabel()"
-          :class="sortValues.size ? 'rounded-s-none' : ''"
-        >
-          <template v-if="!hideLabel && !sortValues?.size" #prefix>
+  <div v-else class="flex items-center justify-center">
+    <!-- The direction toggles are named by what a press does; the icon shows
+         the current direction (issue 183). -->
+    <Button
+      v-if="sortValues.size === 1"
+      :label="
+        Array.from(sortValues)[0].direction == 'asc'
+          ? __('Sort descending')
+          : __('Sort ascending')
+      "
+      class="rounded-e-none border-e"
+      @click="
+        () => {
+          Array.from(sortValues)[0].direction =
+            Array.from(sortValues)[0].direction == 'asc' ? 'desc' : 'asc';
+          apply();
+        }
+      "
+    >
+      <template #icon>
+        <AscendingIcon
+          v-if="Array.from(sortValues)[0].direction == 'asc'"
+          class="h-4"
+        />
+        <DescendingIcon v-else class="h-4" />
+      </template>
+    </Button>
+    <NestedPopover>
+      <template #target="{ open }">
+        <Button v-if="sortValues.size > 1" :label="'Sort'">
+          <template v-if="hideLabel" #icon>
             <SortIcon class="h-4" />
           </template>
-          <template v-if="sortValues?.size" #suffix>
+          <template v-else #prefix><SortIcon class="h-4" /></template>
+          <template #suffix>
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-[5px] bg-surface-base pt-px text-xs-medium text-ink-gray-8 shadow-sm"
+            >
+              {{ sortValues.size }}
+            </div>
+          </template>
+        </Button>
+        <Button v-else :label="getSortLabel()" class="rounded-s-none">
+          <template #suffix>
             <FeatherIcon
               :name="open ? 'chevron-up' : 'chevron-down'"
               class="h-4 text-ink-gray-5"
             />
           </template>
         </Button>
-      </div>
-    </template>
-    <template #body="{ close }">
-      <div
-        class="my-2 rounded-lg border border-outline-gray-1 bg-surface-base shadow-xl"
-      >
-        <div class="min-w-60 p-2">
-          <div
-            v-if="sortValues?.size"
-            id="sort-list"
-            class="mb-3 flex flex-col gap-2"
-          >
+      </template>
+      <template #body="{ close }">
+        <div
+          class="my-2 rounded-lg border border-outline-gray-1 bg-surface-base shadow-xl"
+        >
+          <div class="min-w-60 p-2">
             <div
-              v-for="(sort, i) in sortValues"
-              :key="sort.fieldname"
-              class="flex items-center gap-1"
+              v-if="sortValues?.size"
+              id="sort-list"
+              class="mb-3 flex flex-col gap-2"
             >
-              <div class="handle flex h-7 w-7 items-center justify-center">
-                <DragIcon class="h-4 w-4 cursor-grab text-ink-gray-5" />
-              </div>
-              <div class="flex">
-                <Button
-                  size="md"
-                  class="rounded-e-none border-e"
-                  @click="
-                    () => {
-                      sort.direction = sort.direction == 'asc' ? 'desc' : 'asc';
-                      apply();
-                    }
-                  "
-                >
-                  <AscendingIcon v-if="sort.direction == 'asc'" class="h-4" />
-                  <DescendingIcon v-else class="h-4" />
-                </Button>
-                <Autocomplete
-                  class="!w-32"
-                  :value="sort.fieldname"
-                  :options="sortOptions.data"
-                  @change="(e) => updateSort(e, i)"
-                  :placeholder="'First Name'"
-                >
-                  <template
-                    #target="{ togglePopover, selectedValue, displayValue }"
+              <div
+                v-for="(sort, i) in sortValues"
+                :key="sort.fieldname"
+                class="flex items-center gap-1"
+              >
+                <div class="handle flex h-7 w-7 items-center justify-center">
+                  <DragIcon class="h-4 w-4 cursor-grab text-ink-gray-5" />
+                </div>
+                <div class="flex">
+                  <Button
+                    size="md"
+                    :label="
+                      sort.direction == 'asc'
+                        ? __('Sort descending')
+                        : __('Sort ascending')
+                    "
+                    class="rounded-e-none border-e"
+                    @click="
+                      () => {
+                        sort.direction = sort.direction == 'asc' ? 'desc' : 'asc';
+                        apply();
+                      }
+                    "
                   >
-                    <Button
-                      class="flex w-full items-center justify-between rounded-s-none !text-ink-gray-5 text-xs"
-                      size="md"
-                      @click="togglePopover()"
+                    <template #icon>
+                      <AscendingIcon
+                        v-if="sort.direction == 'asc'"
+                        class="h-4"
+                      />
+                      <DescendingIcon v-else class="h-4" />
+                    </template>
+                  </Button>
+                  <Autocomplete
+                    class="!w-32"
+                    :value="sort.fieldname"
+                    :options="sortOptions.data"
+                    @change="(e) => updateSort(e, i)"
+                    :placeholder="'First Name'"
+                  >
+                    <template
+                      #target="{ togglePopover, selectedValue, displayValue }"
                     >
-                      {{ __(displayValue(selectedValue)) }}
-                      <template #suffix>
-                        <FeatherIcon
-                          name="chevron-down"
-                          class="h-4 text-ink-gray-5"
-                        />
-                      </template>
-                    </Button>
-                  </template>
-                </Autocomplete>
+                      <Button
+                        class="flex w-full items-center justify-between rounded-s-none !text-ink-gray-5 text-xs"
+                        size="md"
+                        @click="togglePopover()"
+                      >
+                        {{ __(displayValue(selectedValue)) }}
+                        <template #suffix>
+                          <FeatherIcon
+                            name="chevron-down"
+                            class="h-4 text-ink-gray-5"
+                          />
+                        </template>
+                      </Button>
+                    </template>
+                  </Autocomplete>
+                </div>
+                <Button
+                  variant="ghost"
+                  icon="lucide-x"
+                  :label="__('Remove sort')"
+                  @click="removeSort(i)"
+                />
               </div>
-              <Button variant="ghost" icon="lucide-x" @click="removeSort(i)" />
+            </div>
+            <div
+              v-else
+              class="mb-3 flex h-7 items-center px-3 text-sm text-ink-gray-5"
+            >
+              {{ __("Empty - Choose a field to sort by") }}
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <Autocomplete
+                :options="options"
+                value=""
+                :placeholder="'First Name'"
+                @change="(e) => setSort(e)"
+              >
+                <template #target="{ togglePopover }">
+                  <Button
+                    class="!text-ink-gray-5"
+                    variant="ghost"
+                    @click="togglePopover()"
+                    :label="__('Add Sort')"
+                  >
+                    <template #prefix>
+                      <FeatherIcon name="plus" class="h-4" />
+                    </template>
+                  </Button>
+                </template>
+              </Autocomplete>
+              <Button
+                v-if="sortValues?.size"
+                class="!text-ink-gray-5"
+                variant="ghost"
+                :label="__('Clear Sort')"
+                @click="clearSort(close)"
+              />
             </div>
           </div>
-          <div
-            v-else
-            class="mb-3 flex h-7 items-center px-3 text-sm text-ink-gray-5"
-          >
-            {{ __("Empty - Choose a field to sort by") }}
-          </div>
-          <div class="flex items-center justify-between gap-2">
-            <Autocomplete
-              :options="options"
-              value=""
-              :placeholder="'First Name'"
-              @change="(e) => setSort(e)"
-            >
-              <template #target="{ togglePopover }">
-                <Button
-                  class="!text-ink-gray-5"
-                  variant="ghost"
-                  @click="togglePopover()"
-                  :label="__('Add Sort')"
-                >
-                  <template #prefix>
-                    <FeatherIcon name="plus" class="h-4" />
-                  </template>
-                </Button>
-              </template>
-            </Autocomplete>
-            <Button
-              v-if="sortValues?.size"
-              class="!text-ink-gray-5"
-              variant="ghost"
-              :label="__('Clear Sort')"
-              @click="clearSort(close)"
-            />
-          </div>
         </div>
-      </div>
-    </template>
-  </NestedPopover>
+      </template>
+    </NestedPopover>
+  </div>
 </template>
 
 <script setup>
 import { computed, inject } from "vue";
-import { NestedPopover } from "frappe-ui";
+import NestedPopover from "@/components/NestedPopover.vue";
 import { useSortable } from "@vueuse/integrations/useSortable";
 import Autocomplete from "@/components/frappe-ui/Autocomplete.vue";
 import {

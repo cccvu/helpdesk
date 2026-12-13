@@ -31,7 +31,7 @@
               class="text-ink-gray-7 size-4 relative z-10 pointer-events-none rtl:rotate-180"
             />
             <div
-              class="w-full h-full absolute top-0 start-0 hover:bg-surface-sidebar rounded-[inherit]"
+              class="w-full h-full absolute top-0 start-0 hover:bg-surface-gray-1 rounded-[inherit]"
               @click="
                 () => {
                   props.onSelect(notification);

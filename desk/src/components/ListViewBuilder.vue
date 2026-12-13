@@ -15,9 +15,7 @@
     >
       <Button
         :label="__('Save Changes')"
-        v-if="
-          viewReady && (isViewUpdated || route.query.filters) && canSaveView
-        "
+        v-if="showSaveChanges"
         @click="saveChanges"
       />
       <Reload @click="handleReload" :loading="list.loading" />
@@ -28,13 +26,40 @@
         v-if="!options.hideColumnSetting"
       />
     </div>
-    <div v-else class="flex justify-between items-center w-full">
+    <!-- Wraps on phones: Save Changes must not push Sort off-screen (issue 247). -->
+    <div
+      v-else
+      class="flex w-full min-w-0 flex-wrap items-center justify-between gap-2"
+    >
       <div data-list-filter-trigger class="contents"><Filter /></div>
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <Button
+          :label="__('Save Changes')"
+          v-if="showSaveChanges"
+          @click="saveChanges"
+        />
         <Reload @click="handleReload" :loading="list.loading" />
         <SortBy :hide-label="isMobileView" />
       </div>
     </div>
+  </div>
+
+  <!--
+    New rows (issue 173). Always mounted, for its live region; out of flow
+    (h-0), so showing it never moves the row under the pointer. It sits over
+    the header row, not over a data row.
+  -->
+  <div
+    v-if="options.newRowsLabel"
+    ref="pillEl"
+    class="pointer-events-none relative z-[5] h-0"
+  >
+    <NewRowsPill
+      class="[&>button]:pointer-events-auto"
+      :count="newCount"
+      :label="options.newRowsLabel"
+      @load="loadNewRows"
+    />
   </div>
 
   <!-- Loading State -->
@@ -52,7 +77,7 @@
   <ListView
     v-else-if="list.data?.data.length > 0"
     ref="listViewEl"
-    class="flex-1"
+    class="flex-1 max-sm:w-full"
     :columns="columns"
     :rows="rows"
     row-key="name"
@@ -64,63 +89,66 @@
       emptyState,
     }"
   >
-    <ListViewHeader class="sm:mx-5 mx-3">
-      <ListHeaderItem
-        v-for="column in columns"
-        :key="column.key"
-        :item="column"
+    <!-- Header and rows are one table; the banner is outside it (issue 171). -->
+    <div
+      role="table"
+      :aria-label="tableLabel"
+      :aria-rowcount="tableRowCount"
+      class="flex min-h-0 flex-1 flex-col"
+    >
+      <ListViewHeader
+        class="sm:mx-5 mx-3"
         @columnWidthUpdated="handleColumnResize"
       />
-    </ListViewHeader>
-    <ListRows
-      :rows="rows"
-      v-slot="{ idx, column, item, row }"
-      :group-by-actions="options.groupByActions"
-      :title-label="(r) => String(r[titleKey] || r.name)"
-      @scrollend="handleListScroll"
-      class="list-rows"
-    >
-      <ListRowItem :item="item" :column="column" :row="row">
-        <template v-if="cellActionOf(column, item) === 'title'">
-          <RouterLink
-            v-if="options.rowRoute?.name"
-            data-row-link
-            :to="rowRoute(row)"
-            :class="TITLE_LINK_CLASS"
-          >
-            <component :is="listCell(column, row, item, idx)" />
-          </RouterLink>
+      <ListRows
+        :rows="rows"
+        v-slot="{ idx, column, item, row }"
+        :group-by-actions="options.groupByActions"
+        :title-label="(r) => String(r[titleKey] || r.name)"
+        :title-key="titleKey"
+        class="list-rows"
+      >
+        <ListRowItem :item="item" :column="column" :row="row">
+          <template v-if="cellActionOf(column, row) === 'title'">
+            <RouterLink
+              v-if="options.rowRoute?.name"
+              data-row-link
+              :to="rowRoute(row)"
+              :class="TITLE_LINK_CLASS"
+              @mouseenter="titleIfTruncated"
+            >
+              <component :is="listCell(column, row, item, idx)" />
+            </RouterLink>
+            <button
+              v-else
+              type="button"
+              data-row-link
+              :class="TITLE_LINK_CLASS"
+              @mouseenter="titleIfTruncated"
+              @click="emit('rowClick', row.name)"
+            >
+              <component :is="listCell(column, row, item, idx)" />
+            </button>
+          </template>
+          <MultipleAvatar
+            v-else-if="
+              cellActionOf(column, row) === 'filter' &&
+              column.type === 'MultipleAvatar'
+            "
+            filterable
+            :avatars="item"
+            :filter-label="__(column.label)"
+            class="min-w-0"
+            @pointerdown.capture="onValuePointerDown"
+            @filter="(name, e) => onValueClick(e, column, row, item, name)"
+          />
           <button
-            v-else
-            type="button"
-            data-row-link
-            :class="TITLE_LINK_CLASS"
-            @click="emit('rowClick', row.name)"
-          >
-            <component :is="listCell(column, row, item, idx)" />
-          </button>
-        </template>
-        <MultipleAvatar
-          v-else-if="
-            cellActionOf(column, item) === 'filter' &&
-            column.type === 'MultipleAvatar'
-          "
-          filterable
-          :avatars="item"
-          :filter-label="__(column.label)"
-          class="min-w-0"
-          @pointerdown.capture="onValuePointerDown"
-          @filter="(name, e) => onValueClick(e, column, row, item, name)"
-        />
-        <Tooltip
-          v-else-if="cellActionOf(column, item) === 'filter'"
-          :text="__('Filter by {0}', [__(column.label)])"
-        >
-          <button
+            v-else-if="cellActionOf(column, row) === 'filter'"
             type="button"
             data-row-control
             data-list-filter
             :class="FILTER_BUTTON_CLASS"
+            @mouseenter="titleFromName"
             @pointerdown="onValuePointerDown"
             @mousedown.middle.prevent
             @click="(e) => onValueClick(e, column, row, item)"
@@ -135,11 +163,15 @@
               <component :is="listCell(column, row, item, idx)" />
             </span>
           </button>
-        </Tooltip>
-        <component v-else :is="listCell(column, row, item, idx)" />
-      </ListRowItem>
-    </ListRows>
-    <ListSelectBanner v-if="options.showSelectBanner">
+          <component v-else :is="listCell(column, row, item, idx)" />
+        </ListRowItem>
+      </ListRows>
+    </div>
+    <!-- z-[3]: above the rows' stretched links (z-[1]) and controls (z-[2]). -->
+    <ListSelectBanner
+      v-if="options.showSelectBanner"
+      class="relative z-[3] max-sm:!min-w-0 max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap"
+    >
       <template #actions="{ selections, unselectAll }">
         <div class="flex items-center gap-1">
           <Button
@@ -200,6 +232,8 @@ import {
   SortBy,
 } from "@/components/view-controls";
 import { Filter, normalizeFilters } from "@/components/view-controls/filter";
+import { formatFilterValueKey } from "@/components/view-controls/filter/filter";
+import type { FormatFilterValue } from "@/components/view-controls/filter/filter";
 import { useScreenSize } from "@/composables/screen";
 import {
   currentView as headerView,
@@ -211,7 +245,12 @@ import { globalStore } from "@/stores/globalStore";
 import { useUserStore } from "@/stores/user";
 import { capture } from "@/telemetry";
 import { View, ViewType } from "@/types";
-import { formatTimeShort, getIcon } from "@/utils";
+import {
+  dateFormat,
+  dateTooltipFormat,
+  formatTimeShort,
+  getIcon,
+} from "@/utils";
 import { useMediaQuery, useStorage } from "@vueuse/core";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
 import { __ } from "@/translation";
@@ -221,18 +260,17 @@ import {
   FeatherIcon,
   frappeRequest,
   ListFooter,
-  ListHeaderItem,
   ListRowItem,
   ListSelectBanner,
   ListView,
   LoadingIndicator,
-  Tooltip,
   dayjs,
   toast,
 } from "frappe-ui";
 import {
   computed,
   h,
+  mergeProps,
   nextTick,
   onMounted,
   onUnmounted,
@@ -246,15 +284,20 @@ import { useRoute, useRouter } from "vue-router";
 
 import EmptyState from "./EmptyState.vue";
 import {
-  cellAction,
   cellCondition,
+  FILTER_BUTTON_CLASS,
+  openRowLink,
   resolveTitleKey,
-  trimSelections,
+  ROW_PEEK_ATTRS,
+  rowCellActions,
+  staleSelections,
   valueClickIntent,
 } from "./listRowActions.js";
 import { listFilters } from "./listViewFilters";
 import ListRows from "./ListRows.vue";
 import ListViewHeader from "./ListViewHeader.vue";
+import NewRowsPill from "./NewRowsPill.vue";
+import { newRowsTracker } from "./newRowsTracker.js";
 
 interface P {
   options: {
@@ -279,6 +322,12 @@ interface P {
     rowRoute?: Record<string, string>;
     /** Column whose cell holds the row's link; defaults to the first column. */
     titleField?: string;
+    /** The table's accessible name; defaults to the doctype. */
+    title?: string;
+    /** How the filter UI shows a stored value, e.g. a status's portal label. */
+    formatFilterValue?: FormatFilterValue;
+    /** The "N new" pill's text (null: unknown); no pill without it. */
+    newRowsLabel?: (count: number | null) => string;
   };
 }
 
@@ -448,6 +497,17 @@ const defaultParams = reactive({
   is_default: false,
 });
 
+const tableLabel = computed(
+  () => options.value.title || __(options.value.doctype)
+);
+// The header row plus every row the filters match; grouped lists add group
+// header rows, so there the browser counts the rendered rows.
+const tableRowCount = computed(() =>
+  list.data?.view_type === "group_by"
+    ? undefined
+    : (list.data?.total_count ?? 0) + 1
+);
+
 const emptyState = computed(() => {
   return options.value?.emptyState || defaultEmptyState;
 });
@@ -472,11 +532,12 @@ const list = createResource({
     // Bulk actions must never act on rows a filter (or any reload) just hid.
     const selections = listViewEl.value?.selections;
     if (selections) {
-      for (const name of trimSelections(selections, data.data || [])) {
+      for (const name of staleSelections(selections, data.data || [])) {
         selections.delete(name);
       }
     }
     restoreFocusAfterReload();
+    restoreScrollPosition();
   },
 });
 
@@ -486,6 +547,7 @@ const listViewEl = ref(null);
 const exposeFunctions = {
   list,
   reload,
+  offerReload,
   unselectAll: () => {},
 };
 
@@ -632,17 +694,23 @@ function listCell(column: any, row: any, item: any, idx: number) {
     });
   }
   if (column.type === "Datetime") {
-    return h("span", {
-      class: "text-p-xs",
-      textContent: formatTimeShort(item),
-    });
+    // A text-wide peek: the stretched row link covers the cell, so only an
+    // element above it shows its title (issue 180).
+    return h(
+      "span",
+      mergeProps(ROW_PEEK_ATTRS, {
+        class: "w-fit text-p-xs",
+        title: dateFormat(item, dateTooltipFormat) || undefined,
+        textContent: formatTimeShort(item),
+      })
+    );
   }
   if (column.type === "MultipleAvatar") {
     // data-row-peek: above the row link, so the names' tooltips open on hover;
     // a click still opens the row (row fallback).
     return h(
       "span",
-      { "data-row-peek": "", class: "relative z-[2] flex min-w-0" },
+      mergeProps(ROW_PEEK_ATTRS, { class: "flex min-w-0" }),
       h(MultipleAvatar, {
         avatars: item,
         hideName: false,
@@ -666,8 +734,6 @@ function listCell(column: any, row: any, item: any, idx: number) {
 
 const TITLE_LINK_CLASS =
   "min-w-0 truncate text-start after:absolute after:inset-0 after:z-[1] after:rounded after:content-[''] after:ring-inset after:ring-outline-gray-5 focus-visible:outline-none focus-visible:after:ring-2";
-const FILTER_BUTTON_CLASS =
-  "relative z-[2] inline-flex min-w-0 max-w-full items-center rounded px-1 text-start hover:bg-surface-gray-3 hover:text-ink-gray-9 active:bg-surface-gray-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-outline-gray-5";
 const CELL_FILTER_TOAST = "list-cell-filter";
 
 const titleKey = computed(() =>
@@ -676,11 +742,55 @@ const titleKey = computed(() =>
 // Values filter only where a pointer can hover; a tap anywhere opens the row.
 const inlineFilters = useMediaQuery("(hover: hover) and (pointer: fine)");
 
-function cellActionOf(column, item) {
-  return cellAction(column, item, {
+// Each row's cell actions, computed once per row (rows are new objects on
+// every load); a new memo when the columns, title or pointer change (issue 184).
+const rowActions = computed(() => {
+  const opts = {
     titleKey: titleKey.value,
     inlineFilters: inlineFilters.value,
-  });
+  };
+  const cols = columns.value;
+  const memo = new WeakMap<object, Record<string, string>>();
+  return (row: object): Record<string, string> => {
+    let actions = memo.get(row);
+    if (!actions) {
+      actions = rowCellActions(cols, row, opts);
+      memo.set(row, actions);
+    }
+    return actions;
+  };
+});
+
+function cellActionOf(column, row) {
+  return rowActions.value(row)[column.key] ?? "none";
+}
+
+/** A title only while the text is cut off, so a short one isn't read twice. */
+function titleIfTruncated(e: MouseEvent) {
+  const el = e.currentTarget as HTMLElement;
+  const cut = [el, ...el.querySelectorAll<HTMLElement>("*")].some(
+    (n) =>
+      !n.classList.contains("sr-only") &&
+      n.clientWidth > 0 &&
+      n.scrollWidth > n.clientWidth
+  );
+  if (cut) titleFromName(e);
+  else el.removeAttribute("title");
+}
+
+/**
+ * title = the accessible name (its text), so it shows the full value without
+ * being read twice; one native title, not a Tooltip per value (issue 184).
+ */
+function titleFromName(e: MouseEvent) {
+  const el = e.currentTarget as HTMLElement;
+  // An sr-only prefix ("Filter by Status:") is a separate word in the title.
+  const text = Array.from(el.childNodes, (n) =>
+    (n as Element).classList?.contains("sr-only")
+      ? ` ${n.textContent} `
+      : n.textContent
+  ).join("");
+  el.title = text.replace(/\s+/g, " ").trim();
 }
 
 function rowRoute(row) {
@@ -713,19 +823,12 @@ function onValueClick(e: MouseEvent, column, row, item, assignee?: string) {
   const link = button
     ?.closest("[data-list-row]")
     ?.querySelector<HTMLElement>("[data-row-link]");
-  if (intent === "open") {
-    link?.click();
+  if (intent !== "filter") {
+    openRowLink(link, intent);
     return;
   }
-  if (intent === "new-tab") {
-    if (link instanceof HTMLAnchorElement) {
-      window.open(link.href, "_blank", "noopener");
-    }
-    return;
-  }
-  if (intent !== "filter") return;
 
-  if (column.label == "Status" && options.value.doctype === "HD Ticket") {
+  if (column.key === "status" && options.value.doctype === "HD Ticket") {
     item = getStatus(item)?.label_agent;
   }
   const condition = cellCondition(column, item, { assignee });
@@ -762,20 +865,46 @@ async function applyCellFilter(
   button: HTMLElement | null
 ) {
   const previous = normalizeFilters(defaultParams.filters);
-  // Already filtered by exactly this (or a double-click's second click).
-  const wanted = JSON.stringify(condition);
-  if (previous.some((c) => JSON.stringify(c) === wanted)) return;
   const next = [
     ...previous.filter(([field]) => field !== condition[0]),
     condition,
   ];
-  const pushed = JSON.stringify(next);
+  let pushed: string | null = JSON.stringify(next);
+  const ours = () =>
+    route.name === listRouteName && route.query.filters === pushed;
+  // A click filter is never saved, so the toast always says so (issue 247).
+  const showToast = (undoable: boolean) =>
+    toast(
+      () =>
+        h("span", __("Filtered by {0}: {1} (not saved)", [label, text])),
+      {
+        id: CELL_FILTER_TOAST,
+        duration: 8000,
+        // Explicit: a toast replaced under the same id keeps an omitted action.
+        action: undoable
+          ? {
+              label: __("Undo"),
+              onClick: () => {
+                // Only the change this toast offered to undo.
+                if (ours()) router.back();
+              },
+            }
+          : undefined,
+      }
+    );
+  // Already filtered by exactly this (or a double-click's second click): say
+  // so again, with Undo only while the URL still holds our own push.
+  const wanted = JSON.stringify(condition);
+  if (previous.some((c) => JSON.stringify(c) === wanted)) {
+    pushed = cellFilterPushed;
+    showToast(pushed != null && ours());
+    return;
+  }
   focusAfterReload = button;
   if (pushed === route.query.filters) {
     // The URL already holds it, but a named view's popover edit moved the list
     // off it in place, and the router refuses a duplicate navigation.
     applyUrlFilters();
-    list.submit({ ...defaultParams });
     return;
   }
   cellFilterPushed = pushed;
@@ -783,24 +912,11 @@ async function applyCellFilter(
   const failure = await router.push({
     query: { ...route.query, filters: pushed },
   });
-  const ours = () =>
-    route.name === listRouteName && route.query.filters === pushed;
   if (failure || !ours()) {
     focusAfterReload = null;
     return;
   }
-
-  toast(() => h("span", __("Filtered by {0}: {1}", [label, text])), {
-    id: CELL_FILTER_TOAST,
-    duration: 8000,
-    action: {
-      label: __("Undo"),
-      onClick: () => {
-        // Only the change this toast offered to undo.
-        if (ours()) router.back();
-      },
-    },
-  });
+  showToast(true);
 }
 
 /**
@@ -814,11 +930,22 @@ function restoreFocusAfterReload() {
   if (!button || document.activeElement !== button) return;
   nextTick(() => {
     if (button.isConnected) return;
-    document
-      .querySelector<HTMLElement>("[data-list-filter-trigger] button")
-      ?.focus();
+    focusFilterTrigger();
   });
 }
+
+function focusFilterTrigger() {
+  document
+    .querySelector<HTMLElement>("[data-list-filter-trigger] button")
+    ?.focus();
+}
+
+const showSaveChanges = computed(
+  () =>
+    viewReady.value &&
+    Boolean(isViewUpdated.value || route.query.filters) &&
+    canSaveView.value
+);
 
 const showViewControls = computed(() => {
   return (
@@ -838,6 +965,15 @@ const listViewData = reactive({
 
 provide("listViewData", listViewData);
 
+// Read at call time: options is a computed (issue 179).
+provide(
+  formatFilterValueKey,
+  props.options.formatFilterValue
+    ? (field, value) =>
+        options.value.formatFilterValue?.(field, value) ?? String(value ?? "")
+    : undefined
+);
+
 provide("listViewActions", {
   applyFilters,
   applySort,
@@ -852,6 +988,9 @@ listFilters.value = {
   apply: applyFilters,
 };
 onUnmounted(() => {
+  document.removeEventListener("scrollend", handleListScroll, {
+    capture: true,
+  });
   listFilters.value = null;
   toast.dismiss(CELL_FILTER_TOAST);
 });
@@ -869,14 +1008,14 @@ function applyFilters(filters) {
 
   // automatically update filters for default view
   if (!defaultParams.is_default) {
-    list.submit({ ...defaultParams });
+    submitList();
     return;
   }
   handleViewUpdate(defaultParams.filters);
   viewFilters = defaultParams.filters;
   isViewUpdated.value = false;
   if (route.query.filters == null) {
-    list.submit({ ...defaultParams });
+    submitList();
   } else {
     // the route watch reloads the list
     router.replace({ query: { ...route.query, filters: undefined } });
@@ -886,7 +1025,7 @@ function applyFilters(filters) {
 function applySort(order_by: string) {
   isViewUpdated.value = true;
   defaultParams.order_by = order_by;
-  list.submit({ ...defaultParams, order_by });
+  submitList();
   if (!defaultParams.is_default) return;
   // The view's own filters: a cell filter is saved only by Save Changes.
   handleViewUpdate(viewFilters);
@@ -902,7 +1041,7 @@ function updateColumns(obj) {
   });
   columns.value = defaultParams.columns = isDefault ? "" : _columns;
   defaultParams.rows = isDefault ? "" : rows;
-  list.reload({ ...defaultParams });
+  submitList();
 }
 
 function reload(reset: boolean = false) {
@@ -916,7 +1055,7 @@ function reload(reset: boolean = false) {
     defaultParams.rows = [];
     defaultParams.is_default = true;
   }
-  list.reload({ ...defaultParams });
+  submitList();
 }
 
 function handlePageLength(count: number, loadMore: boolean = false) {
@@ -934,7 +1073,7 @@ function handlePageLength(count: number, loadMore: boolean = false) {
     defaultParams.page_length = count;
     defaultParams.page_length_count = count;
   }
-  list.reload();
+  submitList();
 }
 
 /** Saves `filters` with the list's sort, columns and rows to the current view. */
@@ -992,11 +1131,17 @@ function saveChanges() {
   const filters = defaultParams.filters;
   const view = route.query.view;
   const urlFilters = route.query.filters;
-  handleViewUpdate(filters, () => {
+  handleViewUpdate(filters, async () => {
     if (route.query.view !== view) return;
     viewFilters = filters;
     if (urlFilters != null && route.query.filters === urlFilters) {
-      router.replace({ query: { ...route.query, filters: undefined } });
+      await router.replace({ query: { ...route.query, filters: undefined } });
+    }
+    // The button leaves once there is nothing to save: keep focus in the
+    // view controls, not on the page (issue 247).
+    await nextTick();
+    if (!document.activeElement || document.activeElement === document.body) {
+      focusFilterTrigger();
     }
   });
 }
@@ -1021,8 +1166,7 @@ function handleReload() {
 function handleViewChanges() {
   toast.dismiss(CELL_FILTER_TOAST);
   if (!switchToView(route.query.view as string)) return;
-  applyUrlFilters();
-  list.submit({ ...defaultParams });
+  applyUrlFilters({ force: true });
 }
 
 /** Base for URL filters, so repeated pushes layer on the view, not each other. */
@@ -1058,18 +1202,52 @@ function switchToView(view: string): boolean {
   return true;
 }
 
-/** Touches `filters` only, so filtering never resets the user's sort. */
-function applyUrlFilters() {
+/**
+ * The one path that loads the URL's filters (mount, Reload, the route watch,
+ * a repeated cell filter). It touches `filters` only, so filtering never
+ * resets the user's sort, and skips a request equal to the last one, as after
+ * Save Changes clears `?filters` (issue 247). `force` reloads anyway.
+ */
+function applyUrlFilters({ force = false } = {}) {
   viewReady.value = true;
-  const urlFilters = parseUrlFilters();
-  if (!urlFilters) {
-    defaultParams.filters = viewFilters;
-    return;
-  }
+  defaultParams.filters = filtersOverView(parseUrlFilters());
+  if (force || JSON.stringify(defaultParams) !== lastSubmitted) submitList();
+}
+
+function filtersOverView(urlFilters) {
+  if (!urlFilters) return viewFilters;
   const overriddenFields = new Set(urlFilters.map((c) => c[0]));
-  defaultParams.filters = urlFilters.length
+  return urlFilters.length
     ? [...viewFilters.filter((c) => !overriddenFields.has(c[0])), ...urlFilters]
     : [];
+}
+
+const tracker = newRowsTracker();
+const pillEl = ref<HTMLElement | null>(null);
+/** Rows announced since the list loaded; null when some may be missed. */
+const newCount = ref<number | null>(0);
+
+/** The params of the last list request: `list.params` aliases defaultParams. */
+let lastSubmitted = "";
+
+/** Every list request. Resolves false on an error (frappe-ui reports it). */
+function submitList(): Promise<boolean> {
+  const sent = JSON.stringify(defaultParams);
+  lastSubmitted = sent;
+  // Any load shows the new rows: the pill keeps only later ones (issue 173).
+  const loaded = tracker.startLoad();
+  return list.submit({ ...defaultParams }).then(
+    () => {
+      loaded();
+      newCount.value = tracker.count;
+      return true;
+    },
+    () => {
+      // A failed request must not make its retry look redundant.
+      if (lastSubmitted === sent) lastSubmitted = "";
+      return false;
+    }
+  );
 }
 
 /** null when the URL carries no filters; [] means "clear them". */
@@ -1105,23 +1283,114 @@ watch(
     if (filters !== cellFilterPushed) toast.dismiss(CELL_FILTER_TOAST);
     if (view !== previousView && !switchToView(view)) return;
     applyUrlFilters();
-    list.submit({ ...defaultParams });
   }
 );
+
+/** frappe-ui ListView's root element, while it is rendered. */
+function listRoot(): HTMLElement | null {
+  return (listViewEl.value as any)?.$el ?? null;
+}
+
+/**
+ * The element the rows scroll in: the nearest scrolled element from the rows
+ * up, else the layout's scroller. Scroll restore and new rows both read it
+ * (issues 173, 174).
+ */
+function scroller(): HTMLElement | null {
+  const root = listRoot();
+  if (!root) return null;
+  let el: HTMLElement | null =
+    root.querySelector<HTMLElement>(".list-rows") ?? root;
+  for (; el; el = el.parentElement) {
+    if (
+      el.scrollHeight > el.clientHeight &&
+      /auto|scroll/.test(getComputedStyle(el).overflowY)
+    ) {
+      return el;
+    }
+  }
+  return root.closest<HTMLElement>(".overflow-auto");
+}
 
 const listScrollPosition = useStorage(
   `list_position+${props.options.doctype}`,
   0
 );
-function handleListScroll(e) {
-  listScrollPosition.value = e.target.scrollTop;
+// scrollend doesn't bubble: listened for in the capture phase, so every
+// scroll on the page arrives; only one around or inside the list can matter.
+function handleListScroll(e: Event) {
+  const root = listRoot();
+  const t = e.target;
+  if (!root || !(t instanceof Node) || !(t.contains(root) || root.contains(t)))
+    return;
+  if (t === scroller()) {
+    listScrollPosition.value = (e.target as HTMLElement).scrollTop;
+  }
 }
-function handleScrollPosition() {
-  setTimeout(() => {
-    const listContainer = document.querySelector(".list-rows");
-    if (!listContainer) return;
-    listContainer.scrollTop = listScrollPosition.value;
-  }, 200);
+let scrollRestored = false;
+/** Once, when the first rows are in: before that there is nothing to scroll. */
+function restoreScrollPosition() {
+  if (scrollRestored) return;
+  scrollRestored = true;
+  nextTick(() => {
+    const el = scroller();
+    if (el) el.scrollTop = listScrollPosition.value;
+  });
+}
+
+// --- New rows (issue 173) ---
+
+/** Nobody is reading or using the list, so it may reload under them. */
+function listIdle(): boolean {
+  const root = listRoot();
+  if (!root) return true;
+  return (
+    (scroller()?.scrollTop ?? 0) === 0 &&
+    !root.matches(":hover") &&
+    !root.contains(document.activeElement) &&
+    !(listViewEl.value as any)?.selections?.size
+  );
+}
+
+/**
+ * A row was added (`unknown`: after a reconnect, some may be missed). An idle
+ * list reloads at once; otherwise the pill offers it.
+ */
+function offerReload({ unknown = false } = {}) {
+  if (unknown) tracker.reconnect();
+  else tracker.event();
+  newCount.value = tracker.count;
+  if (listIdle()) reloadNewRows();
+}
+
+async function reloadNewRows() {
+  // Another request (a filter, a sort) is on its way and its response must
+  // win: keep the count, the pill stays.
+  if (list.loading && !tracker.reloading) return;
+  if (!tracker.startReload()) return; // one in flight; it runs once more
+  const ok = await submitList();
+  const again = ok ? tracker.reloadSucceeded() : tracker.reloadFailed();
+  newCount.value = tracker.count;
+  if (again && listIdle()) reloadNewRows();
+}
+
+/**
+ * Keyboard focus on the pill moves to the first row (else Filter) once the
+ * pill unmounts, not to the page (issue 173).
+ */
+async function loadNewRows() {
+  const active = document.activeElement;
+  const keyboard =
+    pillEl.value?.contains(active) && active.matches(":focus-visible");
+  const loaded = reloadNewRows();
+  scroller()?.scrollTo({ top: 0 });
+  await loaded;
+  if (!keyboard) return;
+  await nextTick();
+  if (document.activeElement !== document.body) return;
+  const first = listRoot()?.querySelector<HTMLElement>("[data-row-link]");
+  if (first) first.focus();
+  else focusFilterTrigger();
 }
 
 function handleColumnResize({ key, width, save } = {}) {
@@ -1136,7 +1405,10 @@ function handleColumnResize({ key, width, save } = {}) {
 }
 
 onMounted(async () => {
-  handleScrollPosition();
+  document.addEventListener("scrollend", handleListScroll, {
+    capture: true,
+    passive: true,
+  });
 
   if (views.data?.length > 0 && views.filters?.dt === options.value.doctype) {
     handleViewChanges();

@@ -64,18 +64,29 @@ import BulkAssignModal from "@/components/ticket-agent/BulkAssignModal.vue";
 import BulkEditModal from "@/components/ticket-agent/BulkEditModal.vue";
 import BulkReplyModal from "@/components/ticket-agent/BulkReplyModal.vue";
 import ExportModal from "@/components/ticket/ExportModal.vue";
+import { ROW_PEEK_ATTRS } from "@/components/listRowActions.js";
 import ViewBreadcrumbs from "@/components/ViewBreadcrumbs.vue";
 import { normalizeFilters } from "@/components/view-controls/filter";
+import { resolveAtMe } from "@/components/view-controls/filter/assignee.js";
 import ViewModal from "@/components/ViewModal.vue";
 import { currentView, useView } from "@/composables/useView";
 import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
+import { portalFilterLabel } from "@/stores/ticketStatusLookup.js";
 import { __ } from "@/translation";
 import { View } from "@/types";
 import { isCustomerPortal, shortDuration } from "@/utils";
 import { Badge, dayjsLocal, Tooltip, usePageMeta } from "frappe-ui";
-import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
+import {
+  computed,
+  h,
+  mergeProps,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 const router = useRouter();
@@ -103,7 +114,8 @@ const { isManager, userId } = useAuthStore();
 const listViewRef = ref(null);
 const showExportModal = ref(false);
 
-const { getStatus } = useTicketStatusStore();
+const statusStore = useTicketStatusStore();
+const { getStatus } = statusStore;
 
 const listSelections = ref(new Set());
 
@@ -156,7 +168,13 @@ const selectBannerActions = [
 
 const options = computed(() => ({
   doctype: "HD Ticket",
+  title: __("Tickets"),
   titleField: "subject",
+  // Filters store the status name; the portal shows its customer label.
+  formatFilterValue: isCustomerPortal.value
+    ? (field: string, value: any) =>
+        portalFilterLabel(statusStore.statuses.data, field, value)
+    : undefined,
   columnConfig: {
     subject: {
       custom: ({ row, item }) => {
@@ -234,6 +252,15 @@ const options = computed(() => ({
           )
         : undefined,
   },
+  // Agents only: the portal isn't told about new tickets.
+  newRowsLabel: isCustomerPortal.value
+    ? undefined
+    : (n: number | null) =>
+        n == null
+          ? __("New tickets")
+          : n === 1
+          ? __("1 new ticket")
+          : __("{0} new tickets", [n]),
   rowRoute: {
     name: isCustomerPortal.value ? "TicketCustomer" : "TicketAgent",
     prop: "ticketId",
@@ -256,11 +283,11 @@ function handleResponseByField(row: any, item: string) {
     {
       text: dayjsLocal(item).format("LLLL z"),
     },
-    // data-row-peek: above the row link, so the tooltip opens on hover;
-    // a click still opens the ticket through the row fallback.
+    // A peek: above the row link, so the tooltip opens on hover; a click
+    // still opens the ticket through the row fallback.
     h(
       "span",
-      { "data-row-peek": "", class: "relative z-[2] inline-flex" },
+      mergeProps(ROW_PEEK_ATTRS, { class: "inline-flex" }),
       h(Badge, {
         label: shortDuration(item),
         variant: "subtle",
@@ -302,11 +329,11 @@ function handleResolutionByField(row: any, item: string) {
     {
       text: dayjsLocal(item).format("LLLL z"),
     },
-    // data-row-peek: above the row link, so the tooltip opens on hover;
-    // a click still opens the ticket through the row fallback.
+    // A peek: above the row link, so the tooltip opens on hover; a click
+    // still opens the ticket through the row fallback.
     h(
       "span",
-      { "data-row-peek": "", class: "relative z-[2] inline-flex" },
+      mergeProps(ROW_PEEK_ATTRS, { class: "inline-flex" }),
       h(Badge, {
         label: shortDuration(item),
         variant: "subtle",
@@ -326,15 +353,14 @@ async function exportRows(
   const fields = JSON.stringify(list.data.columns.map((f) => f.key));
   const order_by = list.params.order_by;
 
-  // Resolve `@me` filters to the current session user before export
-  const resolveAtMe = (entry: any) => {
-    if (Array.isArray(entry)) return entry.map(resolveAtMe);
-    if (entry === "@me") return userId;
-    if (entry === "%@me%") return `%${userId}%`;
-    return entry;
-  };
+  // export_query skips the list API's `@me` resolution and exact assignee
+  // match, so there `_` in an assignee filter is a LIKE wildcard (issue 184)
   const conditions = normalizeFilters(list.params.filters).map(
-    ([field, operator, value]) => [field, operator, resolveAtMe(value)]
+    ([field, operator, value]) => [
+      field,
+      operator,
+      resolveAtMe(field, value, userId),
+    ]
   );
   let pageLength: number;
 
@@ -464,6 +490,15 @@ function onViewModalUpdate(viewInfo: any, action: string) {
   handleView(viewInfo, action, viewDialogConfig, () => listViewRef.value?.list);
 }
 
+// Named, so `off` removes only this page's listener (issue 173).
+function onNewTicket() {
+  listViewRef.value?.offerReload();
+}
+// Tickets created while the socket was down sent no event.
+function onReconnect() {
+  listViewRef.value?.offerReload({ unknown: true });
+}
+
 onMounted(() => {
   if (!route.query.view) {
     currentView.value = {
@@ -472,15 +507,15 @@ onMounted(() => {
     };
   }
   if (!isCustomerPortal.value) {
-    $socket.on("helpdesk:new-ticket", () => {
-      listViewRef.value?.reload();
-    });
+    $socket.on("helpdesk:new-ticket", onNewTicket);
+    $socket.io.on("reconnect", onReconnect);
   }
 });
 
 onUnmounted(() => {
   if (!isCustomerPortal.value) {
-    $socket.off("helpdesk:new-ticket");
+    $socket.off("helpdesk:new-ticket", onNewTicket);
+    $socket.io.off("reconnect", onReconnect);
   }
 });
 

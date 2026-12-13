@@ -1,8 +1,14 @@
 <template>
   <div class="flex border-b h-12 items-center">
     <div class="z-20 -me-4 ms-1 flex items-center justify-center">
-      <Button variant="ghosted" @click="sidebarOpened = !sidebarOpened">
-        <FeatherIcon name="menu" class="size-4" />
+      <Button
+        variant="ghosted"
+        :label="__('Menu')"
+        @click="sidebarOpened = !sidebarOpened"
+      >
+        <template #icon>
+          <FeatherIcon name="menu" class="size-4" />
+        </template>
       </Button>
     </div>
     <header id="app-header" class="w-full"></header>

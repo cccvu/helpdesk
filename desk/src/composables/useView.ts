@@ -4,32 +4,54 @@ import { globalStore } from "@/stores/globalStore";
 import { __ } from "@/translation";
 import { View } from "@/types";
 import { getIcon, isCustomerPortal } from "@/utils";
-import { useDebounceFn } from "@vueuse/core";
-import {
-  call,
-  createListResource,
-  createResource,
-  FeatherIcon,
-  toast,
-} from "frappe-ui";
+import { call, createListResource, FeatherIcon, toast } from "frappe-ui";
 import { computed, h, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import {
+  createViewWrites,
+  defaultViewName,
+  ViewForgotten,
+} from "./viewWrites.js";
 
-const debouncedSetValue = useDebounceFn(
-  (doctype: string, name: string, fieldname: any, cb?: Function) => {
-    call("frappe.client.set_value", { doctype, name, fieldname }).then(() => {
-      cb?.();
-      views.reload();
-    });
-  },
-  300
-);
+// views.data feeds the sidebar and the lists: refresh it after a write, but a
+// failed refresh must not fail the write that already landed.
+const reloadViews = () =>
+  Promise.resolve(views.reload()).catch((e: any) => console.log("error", e));
 
-// Default-view inserts in flight, keyed like HD View's validate_default_view
-// (one default per user and doctype). A write that arrives before
-// views.reload() shows the new view updates it instead of inserting a second
-// default, which the server would refuse.
-const defaultViewInserts = new Map<string, Promise<string>>();
+function insertView(doc: any): Promise<View> {
+  return call("frappe.client.insert", {
+    doc: { doctype: "HD View", ...doc, user: useAuthStore().userId },
+  }).then((d: View) => reloadViews().then(() => d));
+}
+
+// Per-view debounce for saved-view writes; see composables/viewWrites.js.
+const viewWrites = createViewWrites({
+  insert: (view) =>
+    insertView({ ...view, is_default: true }).then((d) => d.name),
+  // HD View allows one default view per user and doctype.
+  findExisting: (view: any) =>
+    reloadViews().then(() =>
+      defaultViewName(views.data, useAuthStore().userId, view.dt)
+    ),
+  update: (name, view) =>
+    call("frappe.client.set_value", {
+      doctype: "HD View",
+      name,
+      fieldname: view,
+    }).then(reloadViews),
+});
+
+// Runs `onSaved` once the write has landed; a failed write says so (issue 184).
+function afterWrite(write: Promise<unknown>, onSaved: Function = () => {}) {
+  return write.then(
+    () => onSaved(),
+    (e) => {
+      if (e instanceof ViewForgotten) return; // the view was deleted
+      console.log("error", e);
+      toast.error(__("Couldn't save the view"), { id: "view-save-failed" });
+    }
+  );
+}
 
 export const views = createListResource({
   doctype: "HD View",
@@ -90,31 +112,22 @@ export function useView(dt: string = null) {
       .map(parseView)
   );
 
-  async function createView(
+  function createView(
     view: View,
     successCB: Function = () => {},
     errorCB: Function = () => {}
-  ) {
-    createResource({
-      url: "frappe.client.insert",
-      params: {
-        doc: {
-          doctype: "HD View",
-          ...view,
-          user: auth.userId,
-        },
+  ): Promise<View> {
+    return insertView(view).then(
+      (d) => {
+        successCB(d);
+        return d;
       },
-      auto: true,
-      onSuccess: (d) => {
-        views.reload().then(() => {
-          successCB(d);
-        });
-      },
-      onError: (e) => {
+      (e) => {
         console.log("error", e);
         errorCB(e);
-      },
-    });
+        throw e;
+      }
+    );
   }
 
   function findView(viewName: string) {
@@ -144,11 +157,10 @@ export function useView(dt: string = null) {
   function updateView(view: any, successCB: Function = () => {}) {
     if (view.name !== "default") {
       // handle custom view
-      debouncedSetValue("HD View", view.name, view, successCB);
+      afterWrite(viewWrites.write(view.name, view, view.name), successCB);
     } else {
       // handle default view
-      createOrUpdateDefaultView(view);
-      successCB();
+      afterWrite(createOrUpdateDefaultView(view), successCB);
     }
   }
 
@@ -157,45 +169,21 @@ export function useView(dt: string = null) {
       doctype: "HD View",
       name: viewName,
     }).then(() => {
+      viewWrites.forget(viewName);
       views.reload();
     });
   }
 
-  function createOrUpdateDefaultView(view: View) {
-    const defaultView = views.data?.find(
-      (v: View) => v.is_default && v.user === auth.userId && v.dt === view.dt
+  // Resolves once the default view is saved: updated, or inserted when the
+  // user has none yet (one insert per user and doctype, see viewWrites.js).
+  function createOrUpdateDefaultView(view: View): Promise<string> {
+    const { name: _name, ...payload } = view;
+    payload.is_customer_portal = isCustomerPortal.value;
+    return viewWrites.write(
+      `${auth.userId}:${view.dt}`,
+      payload,
+      defaultViewName(views.data, auth.userId, view.dt)
     );
-    const key = `${auth.userId}:${view.dt}`;
-    const pending = defaultViewInserts.get(key);
-    view.is_customer_portal = isCustomerPortal.value;
-    if (defaultView) {
-      delete view["name"];
-
-       debouncedSetValue("HD View", defaultView.name, view);
-    } else if (pending) {
-      // the insert hasn't reached views.data yet: update the view it creates
-      delete view["name"];
-      pending.then(
-        (name) => debouncedSetValue("HD View", name, view),
-        () => {} // the insert logs its own failure, as before
-      );
-    } else {
-      // create default view
-      const insert = call("frappe.client.insert", {
-        doc: {
-          ...view,
-          doctype: "HD View",
-          is_default: true,
-          user: auth.userId,
-        },
-      }).then((d: View) => d.name);
-      defaultViewInserts.set(key, insert);
-      // kept until views.data holds the new view, or the insert failed
-      insert
-        .then(() => views.reload())
-        .catch((e) => console.log("error", e))
-        .finally(() => defaultViewInserts.delete(key));
-    }
   }
 
   function parseView(view: View) {
@@ -433,7 +421,7 @@ export function useView(dt: string = null) {
         query: { view: d.name },
       });
       handleViewSuccess(viewDialogConfig);
-    });
+    }).catch(() => {}); // createView logged it
   }
 
   function handleViewSuccess(
