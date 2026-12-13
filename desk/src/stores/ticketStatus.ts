@@ -1,6 +1,7 @@
 import { HDTicketStatus } from "@/types/doctypes";
 import { createListResource } from "frappe-ui";
 import { defineStore } from "pinia";
+import { findStatus } from "./ticketStatusLookup.js";
 
 export const useTicketStatusStore = defineStore("ticketStatus", () => {
   const statuses = createListResource({
@@ -30,16 +31,8 @@ export const useTicketStatusStore = defineStore("ticketStatus", () => {
     },
   });
 
-  // The stored status is the name; a customer label can equal another
-  // status's name, so the name wins and the labels are the fallback.
   function getStatus(label: string): HDTicketStatus | undefined {
-    const all: HDTicketStatus[] | undefined = statuses.data;
-    return (
-      all?.find((s) => (s.name ?? s.label_agent) === label) ??
-      all?.find(
-        (s) => s.label_agent === label || s.label_customer === label
-      )
-    );
+    return findStatus(statuses.data, label);
   }
   const colorMap = {
     Green: ["text-ink-green-6", "bg-surface-green-2"],
