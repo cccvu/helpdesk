@@ -245,34 +245,6 @@ export function openRowLink(
 }
 
 /**
- * Columns for a phone-width list, without changing the saved view's widths:
- * the title column is capped at 55vw so the next columns stay reachable, and
- * an `auto` ID column gets a fixed 5rem. `fr` widths can't go in `min()`, so
- * a numeric or missing title width becomes 55vw.
- * @template {Column} C
- * @param {C[]} columns
- * @param {{ titleKey?: string, idKey?: string }} [keys]
- * @returns {C[]}
- */
-export function phoneColumns(
-  columns,
-  { titleKey = "subject", idKey = "name" } = {}
-) {
-  return columns.map((column) => {
-    const { key, width } = column;
-    if (key === titleKey) {
-      const capped =
-        typeof width === "string" && width !== "" && width !== "auto"
-          ? `min(${width}, 55vw)`
-          : "55vw";
-      return { ...column, width: capped };
-    }
-    if (key === idKey && width === "auto") return { ...column, width: "5rem" };
-    return column;
-  });
-}
-
-/**
  * Escapes LIKE's wildcards and its escape character with a backslash,
  * MariaDB's default LIKE escape.
  * @param {string} value

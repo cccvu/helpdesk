@@ -20,7 +20,6 @@ import {
   newRowsTracker,
   openRowLink,
   parseAssignees,
-  phoneColumns,
   resolveTitleKey,
   rowCellActions,
   rowClickIntent,
@@ -590,77 +589,6 @@ describe("openRowLink", () => {
         false
       );
     }
-  });
-});
-
-describe("phoneColumns", () => {
-  const cases = [
-    // [title width, expected]
-    ["25rem", "min(25rem, 55vw)"],
-    ["120px", "min(120px, 55vw)"],
-    [2, "55vw"],
-    [undefined, "55vw"],
-    ["", "55vw"],
-    ["auto", "55vw"],
-  ];
-  for (const [width, want] of cases) {
-    test(`subject ${JSON.stringify(width)} → ${want}`, () => {
-      const out = phoneColumns([{ key: "subject", width }]);
-      assert.equal(out[0].width, want);
-    });
-  }
-
-  test("an auto ID is 5rem; any other ID width is kept", () => {
-    assert.equal(
-      phoneColumns([{ key: "name", width: "auto" }])[0].width,
-      "5rem"
-    );
-    assert.equal(
-      phoneColumns([{ key: "name", width: "7rem" }])[0].width,
-      "7rem"
-    );
-    assert.equal(phoneColumns([{ key: "name", width: 1 }])[0].width, 1);
-    assert.equal(phoneColumns([{ key: "name" }])[0].width, undefined);
-  });
-
-  test("other columns are the same objects; the input is not changed", () => {
-    const columns = [
-      { key: "name", width: "auto", label: "ID" },
-      { key: "subject", width: "25rem", label: "Subject" },
-      { key: "status", width: "8rem" },
-      { key: "_assign", width: "auto" },
-    ];
-    const before = JSON.stringify(columns);
-    const out = phoneColumns(columns);
-    assert.equal(JSON.stringify(columns), before);
-    assert.deepEqual(out, [
-      { key: "name", width: "5rem", label: "ID" },
-      { key: "subject", width: "min(25rem, 55vw)", label: "Subject" },
-      { key: "status", width: "8rem" },
-      { key: "_assign", width: "auto" },
-    ]);
-    assert.equal(out[2], columns[2]);
-    assert.equal(out[3], columns[3]);
-    assert.notEqual(out[0], columns[0]);
-  });
-
-  test("custom title and ID keys", () => {
-    const out = phoneColumns(
-      [
-        { key: "title", width: "30rem" },
-        { key: "subject", width: "25rem" },
-        { key: "id", width: "auto" },
-      ],
-      { titleKey: "title", idKey: "id" }
-    );
-    assert.deepEqual(
-      out.map((c) => c.width),
-      ["min(30rem, 55vw)", "25rem", "5rem"]
-    );
-  });
-
-  test("no columns", () => {
-    assert.deepEqual(phoneColumns([]), []);
   });
 });
 
