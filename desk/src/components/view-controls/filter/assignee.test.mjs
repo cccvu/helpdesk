@@ -15,7 +15,7 @@ import {
   resolveAtMe,
 } from "./assignee.js";
 
-// Frappe doubles a LIKE value's backslashes, so nothing here is escaped.
+// The email goes in as is: the list API matches it exactly (helpdesk/api/doc.py).
 const EMAILS = [
   "a@x.org",
   "e5_a@x.org",

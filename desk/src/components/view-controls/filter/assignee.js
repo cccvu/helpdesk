@@ -13,9 +13,9 @@
 export const AT_ME_ASSIGNEE = '%"@me"%';
 
 /**
- * The filter for tickets assigned to `email`: the quotes stop a match on an
- * email that merely contains it. Not LIKE-escaped, since Frappe's filters
- * can't carry an escape, so `_` still matches any one character (issue 184).
+ * The filter for tickets assigned to exactly `email`. The list API matches it
+ * exactly (`handle_exact_assign_filter` in helpdesk/api/doc.py); anywhere else
+ * it is a plain LIKE, where `_` matches any one character (issue 184).
  * @param {string} email
  * @returns {Condition}
  */

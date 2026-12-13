@@ -2,6 +2,7 @@ import {
   applyListFilters,
   type FilterCondition,
 } from "@/components/listViewFilters";
+import { assigneeFilter } from "@/components/view-controls/filter/assignee.js";
 import { views } from "@/composables/useView";
 import { router } from "@/router";
 import { useAuthStore } from "@/stores/auth";
@@ -52,8 +53,7 @@ export function ticketListCommands(): Command[] {
       weight: CONTEXT_WEIGHT,
       icon: LucideUser,
       keywords: "mine my assignment",
-      perform: () =>
-        applyFilter([["_assign", "like", `%${useAuthStore().userId}%`]]),
+      perform: () => applyFilter([assigneeFilter(useAuthStore().userId)]),
     },
     {
       id: "list-switch-view",

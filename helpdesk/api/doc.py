@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe import _
 from frappe.desk.form.assign_to import set_status
@@ -5,6 +7,7 @@ from frappe.model import get_permitted_fields, no_value_fields
 from frappe.model.document import get_controller
 from frappe.utils import create_batch, cstr
 from frappe.utils.caching import redis_cache
+from frappe.utils.data import make_filter_tuple
 from pypika import Criterion
 
 from helpdesk.api.dashboard import COUNT_NAME
@@ -112,6 +115,8 @@ def get_list_data(
 
     if group_by_field and group_by_field not in rows:
         rows.append(group_by_field)
+
+    filters = handle_exact_assign_filter(filters, doctype)
 
     rows.append("name") if "name" not in rows else rows
     if doctype == "HD Ticket":
@@ -621,14 +626,87 @@ def _resolve_at_me(value, field):
     if value == "@me":
         return user
     # _assign is a JSON list of quoted names, so the legacy form there (the
-    # standard views store it) means "assigned to me" too (issue 184).
-    # Not LIKE-escaped: Frappe doubles backslashes, so `_` stays a wildcard
-    # (JS twin: desk/src/components/view-controls/filter/assignee.js; issue 184).
+    # standard views store it) means "assigned to me" too (JS twin:
+    # desk/src/components/view-controls/filter/assignee.js; issue 184).
     if value == '%"@me"%' or (value == "%@me%" and field == "_assign"):
         return '%"' + user + '"%'
     if value == "%@me%":
         return "%" + user + "%"
     return value
+
+
+def handle_exact_assign_filter(filters, doctype):
+    """
+    Turn each `_assign` LIKE or NOT LIKE on '%"<user>"%' (one exact assignee)
+    into a `name` IN or NOT IN the documents assigned to exactly that user, and
+    return the filters as a list. LIKE alone can't be exact: `_` matches any
+    character and Frappe's filters can't escape it (issue 184).
+    """
+    conditions = (
+        [make_filter_tuple(doctype, key, value) for key, value in filters.items()]
+        if isinstance(filters, dict)
+        else filters
+    )
+    if not any(_exact_assignee(c, doctype) for c in conditions):
+        return filters
+    narrowed = []
+    for condition in conditions:
+        exact = _exact_assignee(condition, doctype)
+        if exact is None:
+            narrowed.append(condition)
+            continue
+        operator, user = exact
+        names = _names_assigned_exactly(doctype, user)
+        # An empty IN matches nothing and an empty NOT IN everything: Frappe
+        # writes both as ('').
+        narrowed.append(["name", "in" if operator == "like" else "not in", names])
+    return narrowed
+
+
+def _exact_assignee(condition, doctype):
+    """(operator, user) when `condition` is an exact-assignee LIKE, else None."""
+    if not isinstance(condition, (list, tuple)) or len(condition) not in (3, 4):
+        return None
+    if len(condition) == 4 and condition[0] != doctype:
+        return None
+    field, operator, value = condition[-3:]
+    operator = str(operator).strip().lower()
+    if field != "_assign" or operator not in ("like", "not like"):
+        return None
+    if not isinstance(value, str) or len(value) < 5:
+        return None
+    if not (value.startswith('%"') and value.endswith('"%')):
+        return None
+    user = value[2:-2]
+    if '"' in user or "%" in user:
+        return None
+    return operator, user
+
+
+def _names_assigned_exactly(doctype, user):
+    """
+    Every document (permissions aside: the list query applies them) whose
+    `_assign` holds `user`, compared as Frappe compares user names, ignoring
+    case. The LIKE only narrows the rows to parse; it may match more.
+    """
+    rows = frappe.get_all(
+        doctype,
+        filters=[["_assign", "like", f'%"{user}"%']],
+        fields=["name", "_assign"],
+        as_list=True,
+    )
+    user = user.lower()
+    return [name for name, assign in rows if user in _assignees(assign)]
+
+
+def _assignees(value):
+    try:
+        names = json.loads(value)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(names, list):
+        return set()
+    return {name.lower() for name in names if isinstance(name, str)}
 
 
 def handle_assigned_on_filter(filters, doctype):

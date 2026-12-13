@@ -353,7 +353,8 @@ async function exportRows(
   const fields = JSON.stringify(list.data.columns.map((f) => f.key));
   const order_by = list.params.order_by;
 
-  // export_query skips the list API's `@me` resolution (issue 184)
+  // export_query skips the list API's `@me` resolution and exact assignee
+  // match, so there `_` in an assignee filter is a LIKE wildcard (issue 184)
   const conditions = normalizeFilters(list.params.filters).map(
     ([field, operator, value]) => [
       field,
