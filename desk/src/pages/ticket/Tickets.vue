@@ -64,17 +64,16 @@ import BulkAssignModal from "@/components/ticket-agent/BulkAssignModal.vue";
 import BulkEditModal from "@/components/ticket-agent/BulkEditModal.vue";
 import BulkReplyModal from "@/components/ticket-agent/BulkReplyModal.vue";
 import ExportModal from "@/components/ticket/ExportModal.vue";
-import {
-  assigneeFilter,
-  ROW_PEEK_ATTRS,
-} from "@/components/listRowActions.js";
+import { ROW_PEEK_ATTRS } from "@/components/listRowActions.js";
 import ViewBreadcrumbs from "@/components/ViewBreadcrumbs.vue";
 import { normalizeFilters } from "@/components/view-controls/filter";
+import { resolveAtMe } from "@/components/view-controls/filter/assignee.js";
 import ViewModal from "@/components/ViewModal.vue";
 import { currentView, useView } from "@/composables/useView";
 import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
+import { portalFilterLabel } from "@/stores/ticketStatusLookup.js";
 import { __ } from "@/translation";
 import { View } from "@/types";
 import { isCustomerPortal, shortDuration } from "@/utils";
@@ -115,7 +114,8 @@ const { isManager, userId } = useAuthStore();
 const listViewRef = ref(null);
 const showExportModal = ref(false);
 
-const { getStatus } = useTicketStatusStore();
+const statusStore = useTicketStatusStore();
+const { getStatus } = statusStore;
 
 const listSelections = ref(new Set());
 
@@ -173,7 +173,7 @@ const options = computed(() => ({
   // Filters store the status name; the portal shows its customer label.
   formatFilterValue: isCustomerPortal.value
     ? (field: string, value: any) =>
-        field === "status" ? getStatus(value)?.label_customer ?? value : value
+        portalFilterLabel(statusStore.statuses.data, field, value)
     : undefined,
   columnConfig: {
     subject: {
@@ -353,19 +353,13 @@ async function exportRows(
   const fields = JSON.stringify(list.data.columns.map((f) => f.key));
   const order_by = list.params.order_by;
 
-  // Resolve `@me` filters to the current session user before export, as
-  // helpdesk/api/doc.py does: on _assign, either form is one exact assignee.
-  const resolveAtMe = (field: string, entry: any) => {
-    if (Array.isArray(entry)) return entry.map((e) => resolveAtMe(field, e));
-    if (entry === "@me") return userId;
-    if (entry === '%"@me"%' || (entry === "%@me%" && field === "_assign")) {
-      return assigneeFilter(userId)[2];
-    }
-    if (entry === "%@me%") return `%${userId}%`;
-    return entry;
-  };
+  // export_query skips the list API's `@me` resolution (issue 184)
   const conditions = normalizeFilters(list.params.filters).map(
-    ([field, operator, value]) => [field, operator, resolveAtMe(field, value)]
+    ([field, operator, value]) => [
+      field,
+      operator,
+      resolveAtMe(field, value, userId),
+    ]
   );
   let pageLength: number;
 

@@ -1,7 +1,7 @@
 import { useDebounceFn } from "@vueuse/core";
 import { createResource } from "frappe-ui";
 import { computed, inject, Component, ComputedRef, InjectionKey } from "vue";
-import { assigneeFilter, likeContainsValue } from "@/components/listRowActions";
+import { assigneeDisplayValue, exactAssigneeValue } from "./assignee.js";
 import LucideCalendar from "~icons/lucide/calendar";
 import LucideClock from "~icons/lucide/clock";
 import LucideHash from "~icons/lucide/hash";
@@ -192,15 +192,9 @@ function buildCondition(
   operator: string,
   value: any
 ): FilterCondition {
-  if (
-    field.fieldname === "_assign" &&
-    operator.includes("like") &&
-    typeof value === "string" &&
-    !value.includes("%")
-  ) {
-    // One assignee exactly, as a click on an avatar filters (issue 184);
-    // the server resolves '%"@me"%' the same way (helpdesk/api/doc.py).
-    value = assigneeFilter(value)[2];
+  const assignee = exactAssigneeValue(field.fieldname, operator, value);
+  if (assignee !== null) {
+    value = assignee;
   } else if (operator.includes("like") && typeof value === "string") {
     value = value.includes("%") ? value : `%${value}%`;
   }
@@ -359,9 +353,7 @@ export function displayValue(
     format ? format(filter.fieldname, v) : String(v ?? "");
   if (Array.isArray(value)) return value.map(show).join(", ");
   if (typeof value === "string") {
-    // an assignee is matched as '%"email"%', shown as the plain email
-    const assignee =
-      filter.fieldname === "_assign" ? likeContainsValue(value) : null;
+    const assignee = assigneeDisplayValue(filter.fieldname, value);
     return show(assignee ?? value.replaceAll("%", ""));
   }
   return show(value);

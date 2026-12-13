@@ -622,17 +622,13 @@ def _resolve_at_me(value, field):
         return user
     # _assign is a JSON list of quoted names, so the legacy form there (the
     # standard views store it) means "assigned to me" too (issue 184).
+    # Not LIKE-escaped: Frappe doubles backslashes, so `_` stays a wildcard
+    # (JS twin: desk/src/components/view-controls/filter/assignee.js; issue 184).
     if value == '%"@me"%' or (value == "%@me%" and field == "_assign"):
-        # The quoted, escaped name matches only this user.
-        return '%"' + escape_like(user) + '"%'
+        return '%"' + user + '"%'
     if value == "%@me%":
         return "%" + user + "%"
     return value
-
-
-def escape_like(value: str) -> str:
-    """Escapes LIKE's wildcards and its escape, MariaDB's default backslash."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def handle_assigned_on_filter(filters, doctype):

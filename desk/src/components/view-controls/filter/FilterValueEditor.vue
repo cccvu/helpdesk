@@ -132,7 +132,7 @@ import {
   TextInput,
 } from "frappe-ui";
 import { computed, inject, nextTick, ref, watch } from "vue";
-import { likeContainsValue } from "@/components/listRowActions";
+import { assigneeDisplayValue } from "./assignee.js";
 import {
   ActiveFilter,
   FilterField,
@@ -278,9 +278,8 @@ function defaultValueFor(operatorName: string): any {
 function plainText(rawValue: any): string {
   if (Array.isArray(rawValue)) return rawValue.join(", ");
   if (typeof rawValue === "string") {
-    // an assignee is matched as '%"email"%'; the list holds plain emails
-    const assignee =
-      props.field.fieldname === "_assign" ? likeContainsValue(rawValue) : null;
+    // the list holds plain emails
+    const assignee = assigneeDisplayValue(props.field.fieldname, rawValue);
     return assignee ?? rawValue.replaceAll("%", "");
   }
   return rawValue == null ? "" : String(rawValue);

@@ -220,7 +220,7 @@ class TestListGroupBy(FrappeTestCase):
         # whatever default view the site holds, the built-in rows are what's tested
         with mock.patch.object(doc, "default_view_exists", return_value=False):
             doc.get_list_data("Contact", is_default=True, view=view)
-            with self.assertRaises(Exception):
+            with self.assertRaises(frappe.DoesNotExistError):
                 doc.get_list_data(
                     "Contact",
                     is_default=True,
@@ -252,9 +252,8 @@ class TestAtMeFilters(FrappeTestCase):
         frappe.set_user(self.original_user or "Administrator")
 
     def test_exact_at_me_matches_one_assignee(self):
-        # Issue 184: '%"@me"%' becomes the quoted user with `_` escaped, so it
-        # can't match an email that differs only where this one has `_`.
-        exact = '%"at\\_me\\_user@example.com"%'
+        # '%"@me"%' becomes the quoted user, unescaped (issue 184).
+        exact = f'%"{AT_ME_USER}"%'
         self.assertEqual(
             doc.handle_at_me_support([["_assign", "LIKE", '%"@me"%']]),
             [["_assign", "LIKE", exact]],
@@ -266,7 +265,7 @@ class TestAtMeFilters(FrappeTestCase):
 
     def test_legacy_at_me_on_assign_is_exact(self):
         # The standard views store '%@me%' on _assign: it means "assigned to me".
-        exact = '%"at\\_me\\_user@example.com"%'
+        exact = f'%"{AT_ME_USER}"%'
         self.assertEqual(
             doc.handle_at_me_support([["_assign", "LIKE", "%@me%"]]),
             [["_assign", "LIKE", exact]],
@@ -301,5 +300,59 @@ class TestAtMeFilters(FrappeTestCase):
             [["owner", "in", [AT_ME_USER, "x@example.com"]]],
         )
 
-    def test_escape_like(self):
-        self.assertEqual(doc.escape_like("a_b%c\\d"), "a\\_b\\%c\\\\d")
+
+AT_ME_AGENT = "at_me_agent@example.com"
+# Contains AT_ME_AGENT, so only the quote anchors keep it out.
+AT_ME_LONGER = "xat_me_agent@example.com"
+
+
+class TestAtMeAssigneeQuery(FrappeTestCase):
+    """The resolved `@me` pattern through Frappe's filters on MariaDB, where
+    a user ID with `_` must still find its tickets (issue 184)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.original_user = frappe.session.user
+        frappe.set_user("Administrator")
+        make_agent(AT_ME_AGENT)
+        create_user(AT_ME_LONGER)
+        cls.mine = make_ticket(subject="Assigned to the @me agent").name
+        cls.other = make_ticket(subject="Assigned to a longer email").name
+        for name, user in ((cls.mine, AT_ME_AGENT), (cls.other, AT_ME_LONGER)):
+            frappe.db.set_value(
+                "HD Ticket",
+                name,
+                "_assign",
+                frappe.as_json([user]),
+                update_modified=False,
+            )
+
+    def setUp(self):
+        frappe.set_user(AT_ME_AGENT)
+
+    def tearDown(self):
+        frappe.set_user(self.original_user or "Administrator")
+
+    def assigned_to_me(self, pattern):
+        filters = doc.handle_at_me_support(
+            [
+                ["_assign", "LIKE", pattern],
+                ["name", "in", [self.mine, self.other]],
+            ]
+        )
+        return frappe.get_list("HD Ticket", filters=filters, pluck="name")
+
+    def test_at_me_on_assign_finds_only_my_ticket(self):
+        for pattern in ('%"@me"%', "%@me%"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.assigned_to_me(pattern), [self.mine])
+
+    def test_the_longer_email_is_found_on_its_own(self):
+        # Control: this agent can see the other ticket, so only the pattern
+        # kept it out above.
+        filters = [["_assign", "LIKE", f'%"{AT_ME_LONGER}"%']]
+        filters.append(["name", "in", [self.mine, self.other]])
+        self.assertEqual(
+            frappe.get_list("HD Ticket", filters=filters, pluck="name"), [self.other]
+        )
