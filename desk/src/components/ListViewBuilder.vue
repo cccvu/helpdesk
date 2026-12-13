@@ -161,9 +161,10 @@
         </ListRowItem>
       </ListRows>
     </div>
+    <!-- z-[3]: above the rows' stretched links (z-[1]) and controls (z-[2]). -->
     <ListSelectBanner
       v-if="options.showSelectBanner"
-      class="max-sm:!min-w-0 max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap"
+      class="relative z-[3] max-sm:!min-w-0 max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap"
     >
       <template #actions="{ selections, unselectAll }">
         <div class="flex items-center gap-1">
