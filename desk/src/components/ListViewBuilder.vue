@@ -71,7 +71,7 @@
   <ListView
     v-else-if="list.data?.data.length > 0"
     ref="listViewEl"
-    class="flex-1"
+    class="flex-1 max-sm:w-full"
     :columns="columns"
     :rows="rows"
     row-key="name"
@@ -99,6 +99,7 @@
         v-slot="{ idx, column, item, row }"
         :group-by-actions="options.groupByActions"
         :title-label="(r) => String(r[titleKey] || r.name)"
+        :title-key="titleKey"
         class="list-rows"
       >
         <ListRowItem :item="item" :column="column" :row="row">
@@ -160,7 +161,11 @@
         </ListRowItem>
       </ListRows>
     </div>
-    <ListSelectBanner v-if="options.showSelectBanner">
+    <!-- z-[3]: above the rows' stretched links (z-[1]) and controls (z-[2]). -->
+    <ListSelectBanner
+      v-if="options.showSelectBanner"
+      class="relative z-[3] max-sm:!min-w-0 max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap"
+    >
       <template #actions="{ selections, unselectAll }">
         <div class="flex items-center gap-1">
           <Button
