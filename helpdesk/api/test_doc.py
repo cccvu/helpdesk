@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 from helpdesk.api import doc
 from helpdesk.api.knowledge_base import create_category
 from helpdesk.api.onboarding import get_general_category_id
+from helpdesk.helpdesk.doctype.hd_ticket.api import get_navigation_filters
 from helpdesk.test_utils import create_user, make_agent, make_ticket
 from helpdesk.utils import contact_default_rows
 
@@ -361,6 +362,9 @@ class TestAtMeAssigneeQuery(FrappeTestCase):
 # Differ only where the first has `_`, which LIKE matches against any character.
 EXACT_UNDERSCORE = "e5_a@example.com"
 EXACT_X = "e5xa@example.com"
+# No User: LIKE matches both agents above.
+EXACT_NO_USER = "____@example.com"
+EXACT_NO_ROLE = "e5-no-role@example.com"
 
 
 class TestExactAssigneeFilter(FrappeTestCase):
@@ -374,11 +378,14 @@ class TestExactAssigneeFilter(FrappeTestCase):
         frappe.set_user("Administrator")
         make_agent(EXACT_UNDERSCORE)
         make_agent(EXACT_X)
+        create_user(EXACT_NO_ROLE)
         cls.x_ticket = make_ticket(subject="Assigned to the x agent").name
+        cls.mine = make_ticket(subject="Assigned to the _ agent").name
         cls.unassigned = make_ticket(subject="Assigned to nobody").name
         cls.invalid = make_ticket(subject="Unparsable assignees").name
         for name, value in (
             (cls.x_ticket, frappe.as_json(["e5-other@example.com", EXACT_X])),
+            (cls.mine, frappe.as_json([EXACT_UNDERSCORE])),
             (cls.unassigned, None),
             # LIKE finds it for the `_` agent, but it holds no assignee list
             (cls.invalid, f'["{EXACT_UNDERSCORE}"'),
@@ -386,7 +393,7 @@ class TestExactAssigneeFilter(FrappeTestCase):
             frappe.db.set_value(
                 "HD Ticket", name, "_assign", value, update_modified=False
             )
-        cls.scope = [cls.x_ticket, cls.unassigned, cls.invalid]
+        cls.scope = [cls.x_ticket, cls.mine, cls.unassigned, cls.invalid]
 
     def setUp(self):
         frappe.set_user("Administrator")
@@ -424,25 +431,31 @@ class TestExactAssigneeFilter(FrappeTestCase):
     def test_underscore_does_not_match_another_character(self):
         for shape, filters in self.shapes("LIKE", EXACT_UNDERSCORE).items():
             with self.subTest(shape=shape):
-                self.assertEqual(self.listed(filters), [])
+                self.assertEqual(self.listed(filters), [self.mine])
 
     def test_the_assignee_finds_their_ticket(self):
-        for user in (EXACT_X, EXACT_X.upper()):
+        for user, ticket in (
+            (EXACT_X, self.x_ticket),
+            (EXACT_X.upper(), self.x_ticket),
+            (EXACT_UNDERSCORE, self.mine),
+            (EXACT_UNDERSCORE.upper(), self.mine),
+        ):
             for shape, filters in self.shapes("like", user).items():
                 with self.subTest(user=user, shape=shape):
-                    self.assertEqual(self.listed(filters), [self.x_ticket])
+                    self.assertEqual(self.listed(filters), [ticket])
 
     def test_not_like_is_the_complement(self):
-        for user, expected in (
-            (EXACT_UNDERSCORE, sorted(self.scope)),
-            (EXACT_X, sorted([self.unassigned, self.invalid])),
-        ):
+        for user, assigned in ((EXACT_UNDERSCORE, self.mine), (EXACT_X, self.x_ticket)):
+            expected = sorted(set(self.scope) - {assigned})
             for shape, filters in self.shapes("not like", user).items():
                 with self.subTest(user=user, shape=shape):
                     self.assertEqual(self.listed(filters), expected)
 
     def test_at_me_is_exact(self):
-        for user, expected in ((EXACT_X, [self.x_ticket]), (EXACT_UNDERSCORE, [])):
+        for user, expected in (
+            (EXACT_X, [self.x_ticket]),
+            (EXACT_UNDERSCORE, [self.mine]),
+        ):
             frappe.set_user(user)
             for pattern in ('%"@me"%', "%@me%"):
                 filters = [["_assign", "LIKE", pattern], ["name", "in", self.scope]]
@@ -450,19 +463,113 @@ class TestExactAssigneeFilter(FrappeTestCase):
                     self.assertEqual(self.listed(filters), expected)
 
     def test_an_existing_name_filter_still_narrows(self):
+        for names, expected in (([self.unassigned], []), ([self.mine], [self.mine])):
+            filters = [
+                ["_assign", "like", f'%"{EXACT_UNDERSCORE}"%'],
+                ["name", "in", names],
+            ]
+            with self.subTest(names=names):
+                self.assertEqual(self.listed(filters), expected)
+
+    def test_exact_conditions_combine_with_and(self):
+        def condition(operator, user):
+            return ["_assign", operator, f'%"{user}"%']
+
+        for conditions, expected in (
+            ([condition("like", EXACT_UNDERSCORE), condition("like", EXACT_X)], []),
+            (
+                [condition("like", EXACT_UNDERSCORE), condition("not like", EXACT_X)],
+                [self.mine],
+            ),
+            (
+                [
+                    condition("like", EXACT_UNDERSCORE),
+                    condition("not like", EXACT_NO_USER),
+                ],
+                [self.mine],
+            ),
+            (
+                [
+                    condition("not like", EXACT_UNDERSCORE),
+                    condition("like", EXACT_NO_USER),
+                ],
+                [],
+            ),
+        ):
+            with self.subTest(conditions=conditions):
+                filters = [*conditions, ["name", "in", self.scope]]
+                self.assertEqual(self.listed(filters), expected)
+
+    def test_a_name_that_is_no_user_holds_no_one(self):
+        # Control: LIKE alone matches both agents' tickets.
         filters = [
-            ["_assign", "like", f'%"{EXACT_X}"%'],
-            ["name", "in", [self.unassigned]],
+            ["_assign", "like", f'%"{EXACT_NO_USER}"%'],
+            ["name", "in", self.scope],
         ]
-        self.assertEqual(self.listed(filters), [])
+        self.assertEqual(
+            sorted(frappe.get_list("HD Ticket", filters=filters, pluck="name")),
+            sorted([self.x_ticket, self.mine, self.invalid]),
+        )
+        for operator, expected in (("like", []), ("not like", sorted(self.scope))):
+            for shape, filters in self.shapes(operator, EXACT_NO_USER).items():
+                with self.subTest(operator=operator, shape=shape):
+                    self.assertEqual(self.listed(filters), expected)
+
+    def test_a_plain_name_needs_no_lookup(self):
+        # LIKE is already exact for it, so the filters pass through unchanged.
+        for operator in ("like", "not like"):
+            for shape, filters in self.shapes(operator, EXACT_X).items():
+                with self.subTest(operator=operator, shape=shape):
+                    self.assertIs(
+                        doc.handle_exact_assign_filter(filters, "HD Ticket"), filters
+                    )
+        lookup = mock.patch.object(
+            doc, "_names_assigned_exactly", wraps=doc._names_assigned_exactly
+        )
+        with lookup as names:
+            self.listed(self.shapes("like", EXACT_X)["list"])
+            names.assert_not_called()
+            self.listed(self.shapes("like", EXACT_UNDERSCORE)["list"])
+            names.assert_called_once_with("HD Ticket", EXACT_UNDERSCORE)
+
+    def test_the_lookup_needs_read_permission(self):
+        frappe.set_user(EXACT_NO_ROLE)
+        with self.assertRaises(frappe.PermissionError):
+            doc._names_assigned_exactly("HD Ticket", EXACT_UNDERSCORE)
+
+    def test_navigation_steps_through_the_same_tickets(self):
+        for user, pattern in (
+            ("Administrator", f'%"{EXACT_UNDERSCORE}"%'),
+            (EXACT_UNDERSCORE, "%@me%"),
+        ):
+            frappe.set_user(user)
+            view = frappe.get_doc(
+                {
+                    "doctype": "HD View",
+                    "label": "Exact assignee navigation",
+                    "dt": "HD Ticket",
+                    "user": user,
+                    "filters": frappe.as_json([["_assign", "like", pattern]]),
+                }
+            ).insert(ignore_permissions=True)
+            filters = get_navigation_filters(self.unassigned, view.name)
+            filters.append(["name", "in", self.scope])
+            with self.subTest(user=user):
+                self.assertEqual(
+                    frappe.get_list("HD Ticket", filters=filters, pluck="name"),
+                    [self.mine],
+                )
 
     def test_loose_values_are_left_as_they_are(self):
-        for value in ("%e5xa%", '%"e5%a"%', '%""%', '"e5xa@example.com"'):
+        for value in ("%e5_a%", '%"e5%_a"%', '%""%', '"e5_a@example.com"'):
             filters = [["_assign", "like", value]]
             with self.subTest(value=value):
                 self.assertIs(
                     doc.handle_exact_assign_filter(filters, "HD Ticket"), filters
                 )
+        # A condition on another doctype is that doctype's to resolve.
+        filters = [["ToDo", "_assign", "like", f'%"{EXACT_UNDERSCORE}"%']]
+        self.assertIs(doc.handle_exact_assign_filter(filters, "HD Ticket"), filters)
         filters = {"status": "Open"}
         self.assertIs(doc.handle_exact_assign_filter(filters, "HD Ticket"), filters)
 

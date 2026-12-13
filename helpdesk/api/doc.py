@@ -638,9 +638,9 @@ def _resolve_at_me(value, field):
 def handle_exact_assign_filter(filters, doctype):
     """
     Turn each `_assign` LIKE or NOT LIKE on '%"<user>"%' (one exact assignee)
-    into a `name` IN or NOT IN the documents assigned to exactly that user, and
-    return the filters as a list. LIKE alone can't be exact: `_` matches any
-    character and Frappe's filters can't escape it (issue 184).
+    that LIKE alone can't keep exact into a `name` IN or NOT IN the documents
+    assigned to exactly that user, and return the filters as a list. `_`
+    matches any character and Frappe's filters can't escape it (issue 184).
     """
     conditions = (
         [make_filter_tuple(doctype, key, value) for key, value in filters.items()]
@@ -664,7 +664,8 @@ def handle_exact_assign_filter(filters, doctype):
 
 
 def _exact_assignee(condition, doctype):
-    """(operator, user) when `condition` is an exact-assignee LIKE, else None."""
+    """(operator, user) when `condition` is an exact-assignee LIKE that needs
+    the lookup, else None."""
     if not isinstance(condition, (list, tuple)) or len(condition) not in (3, 4):
         return None
     if len(condition) == 4 and condition[0] != doctype:
@@ -680,20 +681,28 @@ def _exact_assignee(condition, doctype):
     user = value[2:-2]
     if '"' in user or "%" in user:
         return None
+    # Between the quotes, LIKE is already exact for ASCII without `_` or `\`
+    # (the collation ignores case, as _assignees does): no lookup (issue 184).
+    if user.isascii() and "_" not in user and "\\" not in user:
+        return None
     return operator, user
 
 
 def _names_assigned_exactly(doctype, user):
     """
-    Every document (permissions aside: the list query applies them) whose
-    `_assign` holds `user`, compared as Frappe compares user names, ignoring
-    case. The LIKE only narrows the rows to parse; it may match more.
+    Every document the caller may read whose `_assign` holds `user`, compared
+    as Frappe compares user names, ignoring case. The LIKE only narrows the
+    rows to parse; it may match more. A name that is no User holds nothing,
+    so a run of `_` can't make it parse every assignee (issue 184).
     """
-    rows = frappe.get_all(
+    if not frappe.db.exists("User", user):
+        return []
+    rows = frappe.get_list(
         doctype,
         filters=[["_assign", "like", f'%"{user}"%']],
         fields=["name", "_assign"],
         as_list=True,
+        limit_page_length=0,
     )
     user = user.lower()
     return [name for name, assign in rows if user in _assignees(assign)]
