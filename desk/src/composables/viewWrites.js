@@ -9,6 +9,13 @@
 /** Rejects the writes `forget` dropped: they were cancelled, not failed. */
 export class ViewForgotten extends Error {}
 
+/** The name of `user`'s default view of doctype `dt`; HD View allows one (issue 184). */
+export function defaultViewName(views, user, dt) {
+  return (views || []).find(
+    (v) => v.is_default && v.user === user && v.dt === dt
+  )?.name;
+}
+
 /**
  * @param {object} deps
  * @param {(view: object) => Promise<string>} deps.insert creates the view, resolves with its name
@@ -87,12 +94,18 @@ export function createViewWrites({
             s.view = undefined;
             waiters.push(...s.waiters.splice(0));
           }
-          await insertOrFind(s, view);
+          // a found view whose update failed is retried as an update (issue 184)
+          if (s.name) await update(s.name, view);
+          else await insertOrFind(s, view);
         }
       }
       waiters.forEach((w) => w.resolve(s.name));
     } catch (e) {
-      waiters.forEach((w) => w.reject(e));
+      // deleted mid-write: a cancellation, not a failure to report (issue 184)
+      const err = s.forgotten
+        ? new ViewForgotten(`view ${s.name} was deleted`)
+        : e;
+      waiters.forEach((w) => w.reject(err));
     } finally {
       s.busy = false;
       pump(s);

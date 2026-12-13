@@ -6,7 +6,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { createViewWrites, ViewForgotten } from "./viewWrites.js";
+import {
+  createViewWrites,
+  defaultViewName,
+  ViewForgotten,
+} from "./viewWrites.js";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -239,16 +243,71 @@ describe("view writes", () => {
     });
     const outcome = queue.write("k", { filters: 1 }).then(
       () => "resolved",
-      (e) => e.message
+      (e) => e instanceof ViewForgotten
     );
     await fire();
     queue.forget("HD-3");
     update.reject(new Error("gone"));
-    assert.equal(await outcome, "gone");
+    assert.equal(await outcome, true, "cancelled, not failed");
     assert.deepEqual(
       calls.map((c) => c[0]),
       ["insert", "find", "update"]
     );
+  });
+
+  test("forget during an insert in flight skips the lookup when the insert fails", async () => {
+    const insert = deferred();
+    const { queue, calls, fire } = setup({
+      insert: () => insert.promise,
+      findExisting: () => Promise.resolve("HD-3"),
+    });
+    const outcome = queue.write("k", { filters: 1 }).then(
+      () => "resolved",
+      (e) => e instanceof ViewForgotten
+    );
+    await fire();
+    queue.forget("k");
+    insert.reject(new Error("refused"));
+    assert.equal(await outcome, true);
+    await fire();
+    assert.deepEqual(
+      calls.map((c) => c[0]),
+      ["insert"],
+      "no lookup, no retry"
+    );
+  });
+
+  test("an update in flight to a view deleted meanwhile rejects as forgotten", async () => {
+    const update = deferred();
+    const { queue, calls, fire } = setup({ update: () => update.promise });
+    const outcome = queue.write("A", { filters: 1 }, "A").then(
+      () => "resolved",
+      (e) => e instanceof ViewForgotten
+    );
+    await fire();
+    queue.forget("A");
+    update.reject(new Error("not found"));
+    assert.equal(await outcome, true, "no generic failure");
+    assert.deepEqual(calls, [["update", "A", { filters: 1 }]]);
+  });
+
+  test("a found view whose update fails is retried as an update, not an insert", async () => {
+    let updates = 0;
+    const { queue, calls, fire } = setup({
+      insert: () => Promise.reject(new Error("Only one default view")),
+      findExisting: () => Promise.resolve("HD-3"),
+      update: () =>
+        ++updates === 1 ? Promise.reject(new Error("boom")) : Promise.resolve(),
+    });
+    const first = queue.write("k", { filters: 1 });
+    await fire();
+    assert.equal(await first, "HD-3");
+    assert.deepEqual(calls, [
+      ["insert", { filters: 1 }],
+      ["find", { filters: 1 }],
+      ["update", "HD-3", { filters: 1 }],
+      ["update", "HD-3", { filters: 1 }],
+    ]);
   });
 
   test("partial writes to one view within the window are merged", async () => {
@@ -281,5 +340,33 @@ describe("view writes", () => {
     await failing.fire();
     assert.equal(await failed, "rejected");
     assert.equal(failedSaved, 0, "never runs for a failed write");
+  });
+});
+
+describe("defaultViewName", () => {
+  const views = [
+    { name: "other-dt", is_default: 1, user: "u", dt: "HD Agent" },
+    { name: "other-user", is_default: 1, user: "x", dt: "HD Ticket" },
+    { name: "not-default", is_default: 0, user: "u", dt: "HD Ticket" },
+    { name: "mine", is_default: 1, user: "u", dt: "HD Ticket" },
+  ];
+
+  test("finds the user's default view of the doctype", () => {
+    assert.equal(defaultViewName(views, "u", "HD Ticket"), "mine");
+  });
+
+  test("ignores another doctype, another user and non-default views", () => {
+    assert.equal(
+      defaultViewName(views.slice(0, 3), "u", "HD Ticket"),
+      undefined
+    );
+    assert.equal(defaultViewName(views, "u", "HD Agent"), "other-dt");
+    assert.equal(defaultViewName(views, "x", "HD Agent"), undefined);
+    assert.equal(defaultViewName(views, "y", "HD Ticket"), undefined);
+  });
+
+  test("an empty or missing list has none", () => {
+    assert.equal(defaultViewName([], "u", "HD Ticket"), undefined);
+    assert.equal(defaultViewName(undefined, "u", "HD Ticket"), undefined);
   });
 });

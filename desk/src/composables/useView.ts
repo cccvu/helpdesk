@@ -7,7 +7,11 @@ import { getIcon, isCustomerPortal } from "@/utils";
 import { call, createListResource, FeatherIcon, toast } from "frappe-ui";
 import { computed, h, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { createViewWrites, ViewForgotten } from "./viewWrites.js";
+import {
+  createViewWrites,
+  defaultViewName,
+  ViewForgotten,
+} from "./viewWrites.js";
 
 // views.data feeds the sidebar and the lists: refresh it after a write, but a
 // failed refresh must not fail the write that already landed.
@@ -26,12 +30,8 @@ const viewWrites = createViewWrites({
     insertView({ ...view, is_default: true }).then((d) => d.name),
   // HD View allows one default view per user and doctype.
   findExisting: (view: any) =>
-    reloadViews().then(
-      () =>
-        views.data?.find(
-          (v: View) =>
-            v.is_default && v.user === useAuthStore().userId && v.dt === view.dt
-        )?.name
+    reloadViews().then(() =>
+      defaultViewName(views.data, useAuthStore().userId, view.dt)
     ),
   update: (name, view) =>
     call("frappe.client.set_value", {
@@ -177,15 +177,12 @@ export function useView(dt: string = null) {
   // Resolves once the default view is saved: updated, or inserted when the
   // user has none yet (one insert per user and doctype, see viewWrites.js).
   function createOrUpdateDefaultView(view: View): Promise<string> {
-    const defaultView = views.data?.find(
-      (v: View) => v.is_default && v.user === auth.userId && v.dt === view.dt
-    );
     const { name: _name, ...payload } = view;
     payload.is_customer_portal = isCustomerPortal.value;
     return viewWrites.write(
       `${auth.userId}:${view.dt}`,
       payload,
-      defaultView?.name
+      defaultViewName(views.data, auth.userId, view.dt)
     );
   }
 

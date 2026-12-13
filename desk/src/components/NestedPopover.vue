@@ -24,7 +24,7 @@
 </template>
 
 <script setup>
-import { nextTick, ref, onBeforeUnmount } from "vue";
+import { nextTick, ref, onBeforeUnmount, watch } from "vue";
 import { Popover, PopoverButton, PopoverPanel } from "@headlessui/vue";
 import { createPopper } from "@popperjs/core";
 
@@ -60,6 +60,14 @@ function setupPopper() {
 function updatePosition() {
   nextTick(() => setupPopper());
 }
+
+// A swap while the panel is open re-anchors it at once; the slot renders in
+// PopoverButton, so this component's onUpdated never sees it (issue 183).
+watch(
+  () => reference.value?.el,
+  () => popper.value && setupPopper(),
+  { flush: "post" }
+);
 
 onBeforeUnmount(() => {
   popper.value?.destroy();
