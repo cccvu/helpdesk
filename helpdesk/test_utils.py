@@ -1119,3 +1119,49 @@ def deactivated_agent(agent: str):
         yield agent
     finally:
         frappe.db.set_value("HD Agent", agent, "is_active", 1)
+
+
+def get_ticket_series_current() -> int:
+    """The last number the HD Ticket series handed out."""
+    from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import get_ticket_series_prefix
+
+    result = frappe.db.sql(
+        "SELECT `current` FROM `tabSeries` WHERE `name` = %s",
+        (get_ticket_series_prefix(),),
+    )
+    return result[0][0] if result else 0
+
+
+def set_ticket_series_current(current: int):
+    """Set the last number the HD Ticket series handed out."""
+    from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import get_ticket_series_prefix
+
+    frappe.db.sql(
+        "UPDATE `tabSeries` SET `current` = %s WHERE `name` = %s",
+        (current, get_ticket_series_prefix()),
+    )
+
+
+def add_ticket_todo_and_comment(ticket: str) -> tuple[str, str]:
+    """Store a ToDo and a Comment that name `ticket` (which need not exist),
+    without their hooks, and return their names."""
+    todo = frappe.get_doc(
+        {
+            "doctype": "ToDo",
+            "description": "Ticket reference test",
+            "reference_type": "HD Ticket",
+            "reference_name": ticket,
+        }
+    )
+    todo.db_insert()
+    comment = frappe.get_doc(
+        {
+            "doctype": "Comment",
+            "comment_type": "Comment",
+            "reference_doctype": "HD Ticket",
+            "reference_name": ticket,
+            "content": "Ticket reference test",
+        }
+    )
+    comment.db_insert()
+    return todo.name, comment.name
