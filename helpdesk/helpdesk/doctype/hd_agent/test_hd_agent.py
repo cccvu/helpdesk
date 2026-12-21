@@ -16,6 +16,7 @@ from helpdesk.helpdesk.doctype.hd_agent.hd_agent import update_agent_role
 from helpdesk.setup.setup_wizard import setup_complete
 from helpdesk.test_utils import (
     create_user,
+    delete_agent_user,
     make_agent,
     make_agent_manager,
     make_team,
@@ -419,6 +420,13 @@ class TestHDAgentCreation(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("HD Agent", user, "user"), user)
         self.assertIn("Agent", user_roles(user))
 
+    def _use_fresh_users(self, *users: str):
+        """Remove users (and their agents) now and after the test, so a rename
+        onto them doesn't depend on what earlier runs left behind."""
+        for user in users:
+            delete_agent_user(user)
+            self.addCleanup(delete_agent_user, user)
+
     def _insert_agent_as(self, actor: str, user: str):
         frappe.set_user(actor)
         try:
@@ -533,17 +541,91 @@ class TestHDAgentCreation(FrappeTestCase):
         self.assertNotAgent(victim)
         self.assertTrue(frappe.db.exists("HD Agent", self.agent))
 
-    # after a user's email changes, their row can still be renamed to match
+    # a row left under a user's old email can still be renamed to match
     def test_record_can_be_renamed_to_its_user(self):
-        old = make_agent("creation_old_email@test.com", first_name="Renamed")
+        old = "creation_old_email@test.com"
         new = "creation_new_email@test.com"
+        self._use_fresh_users(old, new)
+        make_agent(old, first_name="Renamed")
         frappe.rename_doc("User", old, new)
+        # leave the row under the old email
+        frappe.db.sql("update `tabHD Agent` set name=%s where name=%s", (old, new))
         self.assertEqual(frappe.db.get_value("HD Agent", old, "user"), new)
 
         frappe.rename_doc("HD Agent", old, new)
 
         self.assertAgent(new)
         self.assertFalse(frappe.db.exists("HD Agent", old))
+
+    def test_renaming_a_user_renames_their_agent(self):
+        old = "creation_rename_old@test.com"
+        new = "creation_rename_new@test.com"
+        self._use_fresh_users(old, new)
+        make_agent(old, first_name="Renamed User")
+
+        frappe.rename_doc("User", old, new)
+
+        self.assertFalse(frappe.db.exists("HD Agent", old))
+        self.assertEqual(frappe.get_all("HD Agent", {"user": new}, pluck="name"), [new])
+        self.assertAgent(new)
+        agent = frappe.get_doc("HD Agent", new)
+        agent.is_active = 0
+        agent.save()
+        self.assertEqual(frappe.db.get_value("HD Agent", new, "is_active"), 0)
+
+    # merging a user into their other account keeps the target agent and moves
+    # the old agent's records onto it
+    def test_merging_a_user_merges_their_agent(self):
+        old = "creation_merge_old@test.com"
+        new = "creation_merge_new@test.com"
+        team_name = "Test Agent Merge Team"
+        self._use_fresh_users(old, new)
+        make_agent(old, first_name="Merge Old")
+        make_agent(new, first_name="Merge New")
+        frappe.db.set_value("HD Agent", new, "is_active", 0)
+        team = make_team(team_name, [old])
+        self.addCleanup(
+            frappe.delete_doc, "HD Team", team.name, force=True, ignore_permissions=True
+        )
+        comment = frappe.get_doc("HD Agent", old).add_comment("Comment", "kept")
+
+        frappe.rename_doc("User", old, new, merge=True)
+
+        self.assertFalse(frappe.db.exists("HD Agent", old))
+        self.assertEqual(frappe.get_all("HD Agent", {"user": new}, pluck="name"), [new])
+        target = frappe.db.get_value(
+            "HD Agent", new, ["agent_name", "is_active"], as_dict=True
+        )
+        self.assertEqual((target.agent_name, target.is_active), ("Merge New", 0))
+        self.assertEqual(
+            frappe.db.get_value("Comment", comment.name, "reference_name"), new
+        )
+        team.reload()
+        self.assertEqual([row.user for row in team.users], [new])
+        self.assertAgent(new)
+
+    # a row named after the new email but owned by someone else is stale; merging
+    # into it would hand the renamed user's records to that other account
+    def test_rename_onto_another_users_agent_is_refused(self):
+        old = "creation_stale_old@test.com"
+        new = "creation_stale_new@test.com"
+        other = "creation_stale_other@test.com"
+        self._use_fresh_users(old, new, other)
+        make_agent(old, first_name="Stale Old")
+        make_agent(new, first_name="Stale New")
+        create_user(other)
+        frappe.db.set_value("HD Agent", new, "user", other)
+
+        # a request rolls back everything when the rename is refused
+        frappe.db.savepoint("user_rename")
+        with self.assertRaisesRegex(frappe.ValidationError, "belongs to another user"):
+            frappe.rename_doc("User", old, new, merge=True)
+        frappe.db.rollback(save_point="user_rename")
+
+        self.assertTrue(frappe.db.exists("User", old))
+        self.assertEqual(frappe.db.get_value("HD Agent", old, "user"), old)
+        self.assertEqual(frappe.db.get_value("HD Agent", new, "user"), other)
+        self.assertAgent(old)
 
     def test_accepted_agent_invitation_creates_agent(self):
         email = "creation_invitee@test.com"

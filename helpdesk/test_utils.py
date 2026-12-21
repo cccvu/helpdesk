@@ -500,6 +500,17 @@ def create_user(email: str):
     ).insert(ignore_permissions=True)
 
 
+def delete_agent_user(email: str):
+    """Delete a User and every HD Agent named after or linked to them."""
+    agents = frappe.get_all(
+        "HD Agent", or_filters={"name": email, "user": email}, pluck="name"
+    )
+    for agent in agents:
+        frappe.delete_doc("HD Agent", agent, force=True, ignore_permissions=True)
+    if frappe.db.exists("User", email):
+        frappe.delete_doc("User", email, force=True, ignore_permissions=True)
+
+
 def make_agent_manager(email: str, first_name: str = "Test Manager"):
     """Create (or fetch) an agent who also has the Agent Manager role."""
     make_agent(email, first_name=first_name)
