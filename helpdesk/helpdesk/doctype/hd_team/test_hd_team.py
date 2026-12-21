@@ -185,6 +185,38 @@ class TestHDTeam(FrappeTestCase):
         self.assertTrue(ar.disabled)
         self.assertIn(agent, [u.user for u in ar.users])
 
+    def test_member_change_keeps_disabled_teams_rule_enabled(self):
+        team = make_team("Test Team Keep Enabled", disabled=True)
+        frappe.db.set_value("Assignment Rule", team.assignment_rule, "disabled", 0)
+
+        agent = make_agent("keep_enabled_agent@example.com")
+        team.reload()
+        team.append("users", {"user": agent})
+        team.save(ignore_permissions=True)
+
+        state = get_team_rule_state(team.name)
+        self.assertEqual(state["disabled"], 0)
+        self.assertIn(agent, state["users"])
+
+    def test_null_disabled_keeps_rule_disabled(self):
+        team = make_team("Test Team Null Disabled")
+        frappe.db.set_value("Assignment Rule", team.assignment_rule, "disabled", 1)
+
+        team.reload()
+        team.disabled = None
+        team.save(ignore_permissions=True)
+
+        self.assertEqual(get_team_rule_state(team.name)["disabled"], 1)
+
+    def test_string_zero_disabled_keeps_rule_enabled(self):
+        team = make_team("Test Team String Zero Disabled")
+
+        team.reload()
+        team.disabled = "0"
+        team.save(ignore_permissions=True)
+
+        self.assertEqual(get_team_rule_state(team.name)["disabled"], 0)
+
 
 class TestHDTeamRights(FrappeTestCase):
     """Only Agent Managers and System Managers create, change, rename, share or
