@@ -632,6 +632,60 @@ class TestHDAgentCreation(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("HD Agent", new, "user"), other)
         self.assertAgent(old)
 
+    def test_renaming_a_user_without_an_agent_makes_none(self):
+        old = "creation_plain_old@test.com"
+        new = "creation_plain_new@test.com"
+        self._use_fresh_users(old, new)
+        create_user(old)
+
+        frappe.rename_doc("User", old, new)
+
+        self.assertTrue(frappe.db.exists("User", new))
+        self.assertNotAgent(new)
+
+    # a row named after the old email but owned by someone else isn't the
+    # renamed user's agent, so it neither moves nor blocks the rename
+    def test_renaming_a_user_leaves_another_users_stale_row(self):
+        old = "creation_leave_old@test.com"
+        new = "creation_leave_new@test.com"
+        other = "creation_leave_other@test.com"
+        self._use_fresh_users(old, new, other)
+        make_agent(old, first_name="Leave Old")
+        create_user(other)
+        frappe.db.set_value("HD Agent", old, "user", other)
+
+        frappe.rename_doc("User", old, new)
+
+        self.assertTrue(frappe.db.exists("User", new))
+        self.assertEqual(frappe.db.get_value("HD Agent", old, "user"), other)
+        self.assertFalse(frappe.db.exists("HD Agent", new))
+
+    def test_merging_an_agent_into_a_plain_user_keeps_them_an_agent(self):
+        old = "creation_merge_plain_old@test.com"
+        new = "creation_merge_plain_new@test.com"
+        self._use_fresh_users(old, new)
+        make_agent(old, first_name="Merge Plain")
+        create_user(new)
+
+        frappe.rename_doc("User", old, new, merge=True)
+
+        self.assertFalse(frappe.db.exists("HD Agent", old))
+        self.assertEqual(frappe.get_all("HD Agent", {"user": new}, pluck="name"), [new])
+        self.assertAgent(new)
+
+    # names compare case-insensitively, so the agent's own row must not be
+    # taken for a merge target
+    def test_a_case_only_user_rename_renames_the_agent(self):
+        old = "creation_case@test.com"
+        new = "Creation_Case@test.com"
+        self._use_fresh_users(old)
+        make_agent(old, first_name="Case Only")
+
+        frappe.rename_doc("User", old, new)
+
+        self.assertEqual(frappe.get_all("HD Agent", {"user": new}, pluck="name"), [new])
+        self.assertAgent(new)
+
     def test_accepted_agent_invitation_creates_agent(self):
         email = "creation_invitee@test.com"
         invitation = frappe.get_doc(

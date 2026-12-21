@@ -25,11 +25,17 @@ def rename_agent(doc, method=None, old=None, new=None, merge=False):
     into only when it belongs to that user; otherwise its records would move
     to the wrong account.
     """
-    if not frappe.db.exists("HD Agent", old):
+    # Frappe has already pointed the row's user at the new name; a stale row
+    # named after the old email that belongs to someone else stays as it is
+    if frappe.db.get_value("HD Agent", old, "user") != new:
         return
 
-    target_user = frappe.db.get_value("HD Agent", new, "user")
-    if target_user and target_user != new:
+    # names compare case- and accent-insensitively, so a case-only rename
+    # finds the agent's own row; Frappe renames that in place, as for the User
+    target = frappe.db.get_value("HD Agent", new, ["name", "user"], as_dict=True)
+    if target and target.name != new:
+        target = None
+    if target and target.user != new:
         frappe.throw(
             _(
                 "An HD Agent named {0} belongs to another user; rename that agent to its user first."
@@ -40,7 +46,11 @@ def rename_agent(doc, method=None, old=None, new=None, merge=False):
         "HD Agent",
         old,
         new,
-        merge=bool(target_user),
+        merge=bool(target),
         ignore_permissions=True,
         show_alert=False,
     )
+    if merge and not target:
+        # a merged-away user's roles are deleted with it, and an agent needs
+        # the Agent role to read anything
+        frappe.get_doc("User", new).add_roles("Agent")
