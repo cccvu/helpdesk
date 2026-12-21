@@ -1508,6 +1508,7 @@ def has_permission(doc, user=None, ptype=None):
     user = user or frappe.session.user
     # Only managers delete tickets, whatever the DocPerms (HD Settings copies them
     # into Custom DocPerms) say. Checked before the requester and owner grants below.
+    # A path deleting tickets with ignore_permissions must check for a manager itself.
     if ptype == "delete" and not is_agent_manager(user):
         return False
     if is_admin(user):
