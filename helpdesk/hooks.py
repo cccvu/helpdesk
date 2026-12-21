@@ -94,6 +94,9 @@ doc_events = {
     "Communication": {
         "before_validate": "helpdesk.extends.communication.validate_recipients",
     },
+    "HD Ticket": {
+        "on_update": "helpdesk.extends.assignment_rule.pin_assignment_rules",
+    },
     "Customer": {
         "after_insert": "helpdesk.integrations.erpnext.customer.after_insert",
         "on_update": "helpdesk.integrations.erpnext.customer.on_update",

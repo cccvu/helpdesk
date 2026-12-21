@@ -1,17 +1,25 @@
 import frappe
+from frappe.automation.doctype.assignment_rule.assignment_rule import (
+    apply,
+    update_due_date,
+)
 from frappe.model.rename_doc import rename_doc
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import get_absolute_url
 
 from helpdesk.api.assignment_rule import get_assignment_rules_list
+from helpdesk.extends.assignment_rule import pin_assignment_rules
 from helpdesk.test_utils import (
+    clear_ticket_rule_maps,
     create_user,
     get_html_links,
+    get_local_rule_map,
     insert_as,
     make_agent,
     make_agent_manager,
     make_team,
     make_ticket,
+    set_shared_rule_map,
     set_value_as,
     user_roles,
 )
@@ -235,6 +243,89 @@ class TestAssignmentRuleDescription(FrappeTestCase):
             ),
             [{"allocated_to": self.agent, "description": "Ticket Rule applies"}],
         )
+
+
+class TestTicketRulesPinned(FrappeTestCase):
+    """A ticket save reads its rules in its own transaction, whatever a
+    concurrent request left in the shared rule map (issue 452)."""
+
+    DUE_DATE_FIELD = "due_date_rules_for_HD Ticket"
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        clear_ticket_rule_maps()
+        self.addCleanup(clear_ticket_rule_maps)
+
+    def test_stale_shared_rule_list_does_not_fail_inserts(self):
+        set_shared_rule_map("HD Ticket", ["Test AR Deleted Rule"])
+        set_shared_rule_map(self.DUE_DATE_FIELD, ["Test AR Deleted Rule"])
+
+        ticket = make_ticket(subject="Stale rule map")
+
+        self.assertTrue(frappe.db.exists("HD Ticket", ticket.name))
+
+    def test_refill_after_the_hook_is_not_read(self):
+        ticket = make_ticket(subject="Refilled rule map")
+        fields = ("HD Ticket", self.DUE_DATE_FIELD)
+        for field in fields:
+            set_shared_rule_map(field, [])
+        pin_assignment_rules(ticket, "on_update")
+        for field in fields:
+            set_shared_rule_map(field, ["Test AR Deleted Rule"], drop_local=False)
+
+        apply(ticket)
+        update_due_date(ticket)
+
+    def test_new_team_rule_assigns_despite_stale_shared_list(self):
+        agent = make_agent("pinned_rules_agent@example.com")
+        team = make_team("Test Pinned Rules Team", [agent])
+        # Assigning sends its mail at once in tests, which commits: outrank the
+        # other rules instead of disabling them (issue 452).
+        top = frappe.get_all(
+            "Assignment Rule",
+            filters={
+                "document_type": "HD Ticket",
+                "name": ["!=", team.assignment_rule],
+            },
+            pluck="priority",
+            order_by="priority desc",
+            limit=1,
+        )
+        frappe.db.set_value(
+            "Assignment Rule",
+            team.assignment_rule,
+            {"priority": (top or [0])[0] + 1, "disabled": 0},
+        )
+        set_shared_rule_map("HD Ticket", [])
+
+        ticket = make_ticket(subject="New team rule", agent_group=team.name)
+
+        self.assertEqual(
+            frappe.get_all(
+                "ToDo",
+                filters={
+                    "reference_type": "HD Ticket",
+                    "reference_name": ticket.name,
+                    "status": "Open",
+                },
+                pluck="allocated_to",
+            ),
+            [agent],
+        )
+
+    def test_pins_end_with_the_transaction(self):
+        ticket = make_ticket(subject="Pins end", save=False)
+        fields = ("HD Ticket", self.DUE_DATE_FIELD)
+
+        frappe.db.after_commit.reset()
+        pin_assignment_rules(ticket, "on_update")
+        self.assertTrue(all(field in get_local_rule_map() for field in fields))
+        frappe.db.after_commit.run()
+        self.assertFalse(any(field in get_local_rule_map() for field in fields))
+
+        pin_assignment_rules(ticket, "on_update")
+        frappe.db.rollback()
+        self.assertFalse(any(field in get_local_rule_map() for field in fields))
 
 
 class TestAssignmentRuleRights(FrappeTestCase):

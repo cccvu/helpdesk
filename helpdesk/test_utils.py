@@ -1165,3 +1165,35 @@ def add_ticket_todo_and_comment(ticket: str) -> tuple[str, str]:
     )
     comment.db_insert()
     return todo.name, comment.name
+
+
+def get_local_rule_map() -> dict:
+    """This request's copy of the shared Assignment Rule map, by field."""
+    from frappe.cache_manager import get_doctype_map_key
+
+    key = frappe.cache.make_key(get_doctype_map_key("Assignment Rule"))
+    return frappe.local.cache.get(key, {})
+
+
+def set_shared_rule_map(field: str, rule_names: list[str], drop_local: bool = True):
+    """Store a rule list for `field` straight into the shared Assignment Rule map
+    in Redis, as a concurrent request would. With `drop_local`, this request
+    forgets its own copy, so its next read comes from Redis."""
+    import pickle
+
+    import redis
+    from frappe.cache_manager import get_doctype_map_key
+
+    key = frappe.cache.make_key(get_doctype_map_key("Assignment Rule"))
+    rows = [frappe._dict(name=name) for name in rule_names]
+    redis.Redis.hset(frappe.cache, key, field, pickle.dumps(rows))
+    if drop_local:
+        get_local_rule_map().pop(field, None)
+
+
+def clear_ticket_rule_maps():
+    """Clear the HD Ticket rule lists from the shared map and this request."""
+    from frappe.cache_manager import clear_doctype_map
+
+    clear_doctype_map("Assignment Rule", "HD Ticket")
+    clear_doctype_map("Assignment Rule", "due_date_rules_for_HD Ticket")
