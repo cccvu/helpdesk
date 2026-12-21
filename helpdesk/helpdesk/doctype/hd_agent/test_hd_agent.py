@@ -494,8 +494,11 @@ class TestHDAgentCreation(FrappeTestCase):
         victim = create_user("creation_victim_move@test.com").name
         frappe.set_user(self.agent)
 
+        # a refused permission check carries its message in the flags, not the error
+        frappe.flags.error_message = None
         with self.assertRaises(frappe.PermissionError):
             client_set_value("HD Agent", self.agent, "user", victim)
+        self.assertIn("'write' permission on", frappe.flags.error_message)
 
         frappe.set_user("Administrator")
         self.assertNotAgent(victim)
@@ -510,7 +513,7 @@ class TestHDAgentCreation(FrappeTestCase):
         frappe.set_user(self.agent)
         share_add("HD Agent", self.agent, self.agent, write=1)
 
-        with self.assertRaises(frappe.ValidationError):
+        with self.assertRaisesRegex(frappe.ValidationError, "user can't be changed"):
             client_set_value("HD Agent", self.agent, "user", victim)
 
         frappe.set_user("Administrator")
@@ -525,7 +528,7 @@ class TestHDAgentCreation(FrappeTestCase):
         agent = frappe.get_doc("HD Agent", self.agent)
         agent.user = user
 
-        with self.assertRaises(frappe.ValidationError):
+        with self.assertRaisesRegex(frappe.ValidationError, "user can't be changed"):
             agent.save()
 
         self.assertNotAgent(user)
@@ -534,7 +537,9 @@ class TestHDAgentCreation(FrappeTestCase):
         victim = create_user("creation_victim_rename@test.com").name
         frappe.set_user(self.agent)
 
-        with self.assertRaises(frappe.ValidationError):
+        with self.assertRaisesRegex(
+            frappe.ValidationError, "can only be renamed to its user"
+        ):
             client_rename_doc("HD Agent", self.agent, victim)
 
         frappe.set_user("Administrator")
