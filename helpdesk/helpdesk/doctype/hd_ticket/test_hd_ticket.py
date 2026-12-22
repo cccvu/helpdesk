@@ -12,6 +12,7 @@ import frappe
 from frappe.cache_manager import clear_doctype_map
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe.email.email_body import EMBED_PATTERN
+from frappe.model.delete_doc import delete_dynamic_links
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
@@ -43,6 +44,7 @@ from helpdesk.test_utils import (
     add_holiday,
     add_message,
     add_received_message_as,
+    add_ticket_todo_and_comment,
     create_contact,
     create_customer,
     create_user,
@@ -3476,6 +3478,20 @@ class TestTicketDeleteRights(FrappeTestCase):
         ticket = make_ticket(raised_by=self.requester).name
         self.assertFalse(delete_items_as(self.manager, "HD Ticket", [ticket]))
         self.assertFalse(frappe.db.exists("HD Ticket", ticket))
+
+    def test_deleted_newest_ticket_number_is_not_reused(self):
+        deleted = make_ticket(raised_by=self.requester).name
+        delete_doc_as("Administrator", "HD Ticket", deleted)
+
+        ticket = make_ticket(raised_by=self.requester).name
+        self.assertGreater(int(ticket), int(deleted))
+
+        # Outside tests, the deleted ticket's link clean-up runs after commit
+        # (issue 381).
+        todo, comment = add_ticket_todo_and_comment(ticket)
+        delete_dynamic_links("HD Ticket", deleted)
+        self.assertTrue(frappe.db.exists("ToDo", todo))
+        self.assertTrue(frappe.db.exists("Comment", comment))
 
     def test_requester_and_owner_cannot_delete(self):
         ticket = frappe.get_doc("HD Ticket", self.ticket)

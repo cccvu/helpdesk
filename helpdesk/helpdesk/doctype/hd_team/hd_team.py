@@ -9,6 +9,7 @@ from frappe import _
 from frappe.exceptions import DoesNotExistError
 from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
+from frappe.utils import cint
 
 from helpdesk.utils import agent_only, capture_event
 
@@ -65,10 +66,7 @@ class HDTeam(Document):
             return
         ar = frappe.get_doc("Assignment Rule", self.assignment_rule)
         self.sync_users(ar)
-        # Follow the team only when it is enabled or disabled, so a member
-        # change doesn't re-enable a rule an admin turned off.
-        if self.has_value_changed("disabled"):
-            ar.disabled = bool(self.disabled)
+        self.sync_disabled(ar)
         ar.save(ignore_permissions=True)
 
     def on_trash(self):
@@ -141,6 +139,13 @@ class HDTeam(Document):
             ar.users = []
             for user in members:
                 ar.append("users", {"user": user})
+
+    def sync_disabled(self, ar):
+        # Follow the team only when it is enabled or disabled, so a member change
+        # keeps a rule an admin switched; cint, as REST may send null or "0" (issue 157).
+        before = self.get_doc_before_save()
+        if before is None or cint(before.disabled) != cint(self.disabled):
+            ar.disabled = cint(self.disabled)
 
     def capture_team_creation_event(self):
         if self.name not in ["Product Experts", "Billing"]:

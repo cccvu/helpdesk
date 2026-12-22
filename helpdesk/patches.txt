@@ -57,3 +57,4 @@ helpdesk.patches.drop_markup_from_stored_html #v2
 helpdesk.patches.sanitize_kanban_board_json
 helpdesk.patches.drop_customer_email_right_on_tickets
 helpdesk.patches.drop_hd_view_shares
+helpdesk.patches.keep_deleted_ticket_numbers_taken

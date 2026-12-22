@@ -1,5 +1,8 @@
+from functools import partial
+
 import frappe
 from frappe import _
+from frappe.cache_manager import get_doctype_map_key
 from frappe.utils import escape_html, get_absolute_url
 
 from helpdesk.utils import is_json_valid
@@ -14,6 +17,41 @@ def on_assignment_rule_trash(doc, event):
         filters={"document_type": "HD Ticket", "name": ["!=", doc.name]},
     ):
         frappe.throw(_("There should be at least 1 assignment rule for ticket"))
+
+
+def pin_assignment_rules(doc, event):
+    """Read the document's rule lists in this transaction for Frappe's apply and
+    update_due_date, which run after this hook. Request-local only."""
+    # The shared map is cleared only before commit, so a concurrent save can
+    # re-cache a deleted rule there until the next clear (issue 452).
+    doctype = doc.doctype
+    due_date_field = f"due_date_rules_for_{doctype}"
+    pinned = frappe.local.cache.setdefault(
+        frappe.cache.make_key(get_doctype_map_key("Assignment Rule")), {}
+    )
+    pinned[doctype] = frappe.get_all(
+        "Assignment Rule",
+        filters={"document_type": doctype, "disabled": 0},
+        order_by="priority desc",
+        ignore_ddl=True,
+    )
+    pinned[due_date_field] = frappe.get_all(
+        "Assignment Rule",
+        filters={
+            "due_date_based_on": ["is", "set"],
+            "document_type": doctype,
+            "disabled": 0,
+        },
+        ignore_ddl=True,
+    )
+    unpin = partial(unpin_assignment_rules, pinned, (doctype, due_date_field))
+    frappe.db.after_commit.add(unpin)
+    frappe.db.after_rollback.add(unpin)
+
+
+def unpin_assignment_rules(pinned: dict, fields: tuple):
+    for field in fields:
+        pinned.pop(field, None)
 
 
 def on_assignment_rule_before_rename(doc, event, old, new, merge=False):

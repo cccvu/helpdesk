@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 from email.utils import parseaddr
 from functools import partial
@@ -642,6 +643,17 @@ class HDTicket(Document):
         )
         for comment in comments:
             frappe.db.delete("HD Ticket Comment", comment)
+
+    def after_delete(self):
+        self.keep_number_taken()
+
+    def keep_number_taken(self):
+        prefix = get_ticket_series_prefix()
+        if prefix is None or not self.name.startswith(prefix):
+            return
+        number = self.name[len(prefix) :]
+        if re.fullmatch("[0-9]{1,18}", number):
+            keep_ticket_number_taken(int(number))
 
     def skip_email_workflow(self):
         skip: str = frappe.get_value("HD Settings", None, "skip_email_workflow") or "0"
@@ -1499,6 +1511,26 @@ class HDTicket(Document):
             if f["name"] in customer_not_allowed_fields:
                 fields.remove(f)
         return fields
+
+
+def get_ticket_series_prefix() -> str | None:
+    """The Series key of a plain `PREFIX.####` ticket autoname, else None."""
+    autoname = frappe.get_meta("HD Ticket").autoname or ""
+    match = re.fullmatch(r"([^.#{}:]*)\.#+", autoname)
+    return match.group(1) if match else None
+
+
+def keep_ticket_number_taken(number: int):
+    """Keep the ticket series at or above `number`. Deleting the newest ticket
+    reverts the series, and the deleted ticket's late link clean-up would then
+    delete the rows of the next ticket, which reuses its number (issue 381)."""
+    prefix = get_ticket_series_prefix()
+    if prefix is None:
+        return
+    frappe.db.sql(
+        "UPDATE `tabSeries` SET `current` = GREATEST(`current`, %s) WHERE `name` = %s",
+        (number, prefix),
+    )
 
 
 # Check if `user` has access to this specific ticket (`doc`). This implements extra
