@@ -164,7 +164,8 @@ class TestFileAccess(FrappeTestCase):
 
     def test_site_url_cannot_alias_a_private_file(self):
         """A file_url on this site's URL is read from disk by its path, so it
-        gets the same checks as that path (frappe/frappe 90fa8d88ef1)."""
+        gets the same checks as that path: Frappe's since v15.130 (frappe/frappe
+        90fa8d88ef1) and the fork's canonical-URL check."""
         victim = make_private_file(OWNER)
         name = victim.file_url.rsplit("/", 1)[1]
         victim_path = os.path.realpath(victim.get_full_path())
@@ -260,6 +261,8 @@ class TestFileAccess(FrappeTestCase):
         )
 
     def test_site_url_of_a_readable_private_file_passes_the_access_check(self):
+        """Frappe's own prefix-aware access check (v15.130, frappe/frappe
+        90fa8d88ef1), which replaced the fork's backport."""
         mine = make_private_file(OTHER)
         frappe.set_user(OTHER)
         file = frappe.get_doc(
