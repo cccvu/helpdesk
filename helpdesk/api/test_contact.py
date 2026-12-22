@@ -5,7 +5,13 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.contact import delete_contact
-from helpdesk.test_utils import create_contact, create_customer, make_ticket
+from helpdesk.test_utils import (
+    create_contact,
+    create_customer,
+    custom_docperm,
+    make_agent,
+    make_ticket,
+)
 
 
 class TestDeleteContact(FrappeTestCase):
@@ -60,6 +66,29 @@ class TestDeleteContact(FrappeTestCase):
 
         customer.reload()
         self.assertIsNone(customer.primary_contact)
+
+    def test_only_managers_delete_a_contacts_tickets(self) -> None:
+        # an agent who may delete contacts
+        user = make_agent("delete-contact-agent@example.com")
+
+        with custom_docperm("Contact", "Agent", delete=1):
+            contact, _, ticket, _ = self.setup_contact_for_delete(
+                "Test Contact Agent Delete", "delete-contact-agent-c@example.com"
+            )
+            frappe.set_user(user)
+            try:
+                with self.assertRaisesRegex(
+                    frappe.PermissionError, "Only managers can delete tickets"
+                ):
+                    delete_contact(contact["contact"], delete_tickets=True)
+            finally:
+                frappe.set_user("Administrator")
+
+        self.assertTrue(frappe.db.exists("Contact", contact["contact"]))
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, "contact"),
+            contact["contact"],
+        )
 
     def setup_contact_for_delete(self, customer_name: str, email: str):
         for inv in frappe.db.get_all("User Invitation", {"email": email}, pluck="name"):

@@ -53,9 +53,7 @@ class HDAgent(Document):
         # An agent is named after its user (before_save), and lookups such as
         # is_agent() rely on it. Renaming to the user heals a stale name.
         if new != self.user:
-            frappe.throw(
-                _("An agent can only be renamed to its user, {0}.").format(self.user)
-            )
+            frappe.throw(_("An agent can only be renamed to its user."))
 
     def validate_user_unchanged(self):
         """An agent's user is fixed once the agent exists.

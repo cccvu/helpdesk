@@ -610,16 +610,24 @@ class TestHDTicketCommentRights(FrappeTestCase):
         recipients = [call.kwargs.get("recipients") for call in sendmail.call_args_list]
         self.assertNotIn(mentioned, recipients)
 
+    # an import replays old notes, so their mentions don't notify again
     def test_data_import_keeps_author(self):
+        mentioned = make_agent("comment_rights_imported_mention@example.com")
         note = insert_as_data_import(
             {
                 "doctype": "HD Ticket Comment",
                 "reference_ticket": self.ticket.name,
-                "content": "<p>Imported</p>",
+                "content": f"<p>Imported {make_mention_html(mentioned)}</p>",
                 "commented_by": self.author,
             }
         )
         self.assertEqual(self.stored(note.name).commented_by, self.author)
+        self.assertFalse(
+            frappe.db.exists(
+                "HD Notification",
+                {"user_to": mentioned, "reference_comment": note.name},
+            )
+        )
 
     def test_upload_to_unsaved_note_is_allowed(self):
         from frappe.handler import check_write_permission

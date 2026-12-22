@@ -132,6 +132,7 @@ doc_events = {
     },
     "User": {
         "on_update": "helpdesk.extends.user.sync_agent_name",
+        "after_rename": "helpdesk.extends.user.rename_agent",
     },
     "User Invitation": {
         "validate": "helpdesk.extends.user_invitation.keep_redirect_on_site",
