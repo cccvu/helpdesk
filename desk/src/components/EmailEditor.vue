@@ -107,24 +107,25 @@
               ]"
             />
           </div>
-          <div
+          <details
             v-if="quotedContent"
             class="replied-content mx-6 md:mx-5 mb-2 mt-auto"
+            :open="isQuoteExpanded"
+            @toggle="isQuoteExpanded = ($event.target as HTMLDetailsElement).open"
           >
-            <label class="collapse" for="quoted-toggle">...</label>
-            <input
-              id="quoted-toggle"
-              class="replyCollapser"
-              type="checkbox"
-              :checked="isQuoteExpanded"
-            />
+            <summary
+              class="collapse"
+              :aria-label="__('Quoted text')"
+              :title="__('Quoted text')"
+              >...</summary
+            >
             <div
               ref="quotedContentRef"
               contenteditable="true"
               class="prose !max-w-full mx-1 my-2 border-s-4 border-outline-gray-2 ps-4 text-sm focus:outline-none overflow-x-auto [contain:paint]"
               @input="onQuotedInput"
             />
-          </div>
+          </details>
         </div>
 
         <!-- Attachments -->

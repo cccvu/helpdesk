@@ -4,7 +4,10 @@
       <Button
         variant="ghosted"
         :label="__('Menu')"
-        @click="sidebarOpened = !sidebarOpened"
+        @click="
+          mobileSidebarOpener = $event.currentTarget;
+          sidebarOpened = !sidebarOpened;
+        "
       >
         <template #icon>
           <FeatherIcon name="menu" class="size-4" />
@@ -17,7 +20,10 @@
 </template>
 
 <script setup>
-import { mobileSidebarOpened as sidebarOpened } from "@/composables/mobile";
+import {
+  mobileSidebarOpened as sidebarOpened,
+  mobileSidebarOpener,
+} from "@/composables/mobile";
 import { useAuthStore } from "@/stores/auth";
 import { useTelephonyStore } from "@/stores/telephony";
 import { defineAsyncComponent, onMounted, ref, watch } from "vue";

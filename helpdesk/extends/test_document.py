@@ -26,6 +26,39 @@ COMMENT_SHAPED = "<!--><img src=x onerror=1>-->"
 MARKDOWN_SHAPED = "<!-- markdown --><!--><img src=x onerror=1>-->"
 HOSTILE = (JSON_SHAPED, COMMENT_SHAPED, MARKDOWN_SHAPED)
 
+# An Outlook reply as it arrives: conditional comments, a style block, layout
+# tables, inline styles, a cid: image and the quoted thread, plus planted markup.
+OUTLOOK_REPLY = (
+    "<html><head>"
+    '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
+    '<meta http-equiv="refresh" content="0;url=https://example.com/">'
+    "<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/>"
+    "</o:OfficeDocumentSettings></xml><![endif]-->"
+    "<style><!-- p.MsoNormal {margin:0in; font-family:Calibri} --></style>"
+    '<base href="https://example.com/">'
+    "<script>alert(1)</script>"
+    '</head><body lang="EN-US"><div class="WordSection1">'
+    '<p class="MsoNormal" style="color:#1F497D">The lab is booked.<o:p></o:p></p>'
+    '<table border="0" cellpadding="0" cellspacing="0" width="600" '
+    'style="border-collapse:collapse"><tr>'
+    '<td valign="top" style="padding:0in 5.4pt">Room</td>'
+    '<td bgcolor="#F2F2F2" onclick="alert(1)">'
+    '<a href="https://example.com/lab" onmouseover="alert(1)">Lab 4</a></td>'
+    "</tr></table>"
+    '<p class="MsoNormal"><img src="cid:image001.png@01DA0000.00000000" '
+    'width="120" height="40" alt="Logo" onerror="alert(1)">'
+    '<a href="javascript:alert(1)">Unsubscribe</a> '
+    '<a href="mailto:help@example.com">Help</a></p>'
+    '<iframe src="https://example.com/"></iframe>'
+    '<object data="https://example.com/x"></object>'
+    "<!--><img src=x onerror=alert(1)>-->"
+    '<div id="appendonsend"></div><hr>'
+    '<div id="divRplyFwdMsg"><b>From:</b> Ann Lee</div>'
+    '<blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc">'
+    '<p class="MsoNormal">Can we book the lab?</p></blockquote>'
+    "</div></body></html>"
+)
+
 
 class TestSanitizeHtmlFields(FrappeTestCase):
     def assertInert(self, value):
@@ -147,6 +180,55 @@ class TestSanitizeHtmlFields(FrappeTestCase):
             }
         ).insert(ignore_permissions=True)
         self.assertInert(frappe.db.get_value("HD Saved Reply", doc.name, "message"))
+
+    def test_a_real_mail_body_is_stored_safe_and_intact(self) -> None:
+        # Through save(), Frappe's own _sanitize_content pass included.
+        self.addCleanup(frappe.db.rollback)
+        comm = frappe.get_doc(
+            {
+                "doctype": "Communication",
+                "communication_type": "Communication",
+                "communication_medium": "Email",
+                "sent_or_received": "Received",
+                "sender": "ann@example.com",
+                "subject": "Lab booking",
+                "content": "<p>placeholder</p>",
+            }
+        ).insert(ignore_permissions=True)
+        comm.content = OUTLOOK_REPLY
+        comm.save(ignore_permissions=True)
+        stored = frappe.db.get_value("Communication", comm.name, "content")
+        for kept in (
+            "<!--[if gte mso 9]",
+            "<style>",
+            "p.MsoNormal {margin:0in; font-family:Calibri}",
+            '<p class="MsoNormal" style="color:#1F497D',
+            "The lab is booked.",
+            '<table border="0" cellpadding="0" cellspacing="0" width="600"',
+            "border-collapse:collapse",
+            '<td bgcolor="#F2F2F2">',
+            '<a href="https://example.com/lab">Lab 4</a>',
+            '<img src="cid:image001.png@01DA0000.00000000"',
+            '<a href="mailto:help@example.com">Help</a>',
+            '<div id="appendonsend"></div>',
+            "<blockquote",
+            "Can we book the lab?",
+        ):
+            with self.subTest(kept=kept):
+                self.assertIn(kept, stored)
+        for dropped in (
+            "onclick",
+            "onmouseover",
+            "onerror",
+            "javascript:",
+            "http-equiv",
+            "<script",
+            "<base",
+            "<iframe",
+            "<object",
+        ):
+            with self.subTest(dropped=dropped):
+                self.assertNotIn(dropped, stored)
 
     # Quill makes an embed of any element with one of these classes, whatever
     # its tag, and splits class names on U+FEFF too (issue 309).

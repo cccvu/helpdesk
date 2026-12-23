@@ -52,9 +52,9 @@
                 ticket.subject
               }}</span>
             </p>
-            <Tooltip :text="dayjs(ticket.modified).format('LLL')">
+            <Tooltip :text="dateFormat(ticket.modified, 'LLL')">
               <span class="shrink-0 text-xs text-ink-gray-5">
-                {{ dayjs(ticket.modified).fromNow() }}
+                {{ dayjsLocal(ticket.modified).fromNow() }}
               </span>
             </Tooltip>
           </div>
@@ -90,7 +90,8 @@
 <script setup lang="ts">
 import { useContactFeedback } from "@/composables/contact";
 import { __ } from "@/translation";
-import { dayjs, LoadingIndicator, TabButtons, Tooltip } from "frappe-ui";
+import { dateFormat } from "@/utils";
+import { dayjsLocal, LoadingIndicator, TabButtons, Tooltip } from "frappe-ui";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import LucideMessageSquare from "~icons/lucide/message-square";

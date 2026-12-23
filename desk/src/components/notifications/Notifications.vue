@@ -74,7 +74,7 @@
           </div>
           <div class="flex items-center gap-2">
             <div class="text-sm text-ink-gray-5">
-              {{ dayjs.tz(n.creation).fromNow() }}
+              {{ dayjsLocal(n.creation).fromNow() }}
             </div>
             <div
               v-if="!n.read"
@@ -96,7 +96,7 @@
 
 <script setup lang="ts">
 import { UserAvatar } from "@/components";
-import { dayjs } from "frappe-ui";
+import { dayjsLocal } from "frappe-ui";
 import { useNotificationStore } from "@/stores/notification";
 import { useSidebarStore } from "@/stores/sidebar";
 import { Notification } from "@/types";
