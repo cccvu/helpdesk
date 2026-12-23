@@ -9,6 +9,7 @@ from helpdesk.consts import DEFAULT_SLA
 from helpdesk.test_utils import (
     SLA_PRIORITY_NAME,
     get_current_week_monday,
+    make_agent_manager,
     make_priority,
     make_sla,
     make_ticket,
@@ -27,6 +28,27 @@ class TestHDServiceLevelAgreement(FrappeTestCase):
         sla.reload()
         sla.priorities = [row for row in sla.priorities if row.priority != priority]
         sla.save()
+
+    def test_condition_errors_are_escaped(self):
+        sla = make_sla(f"Escaped SLA {frappe.generate_hash(length=6)}")
+        self.addCleanup(frappe.db.set_value, DOCTYPE, sla.name, "enabled", 0)
+        manager = make_agent_manager("sla.escape@manager.test")
+        self.addCleanup(frappe.set_user, "Administrator")
+        frappe.set_user(manager)
+        sla.reload()
+
+        sla.condition = 'doc["<b>x</b>"]'
+        with self.assertRaises(frappe.ValidationError) as refused:
+            sla.save()
+        self.assertIn("&lt;b&gt;", str(refused.exception))
+        self.assertNotIn("<b>", str(refused.exception))
+
+        sla.reload()
+        sla.condition = 'doc.priority == "High"'
+        sla.save()
+        self.assertEqual(
+            frappe.db.get_value(DOCTYPE, sla.name, "condition"), sla.condition
+        )
 
     def test_sla_creation(self):
         sla = make_sla("Test SLA")
