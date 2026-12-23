@@ -6,6 +6,7 @@
     :model-value="(modelValue as string)"
     :options="options"
     :placeholder="placeholder"
+    :disabled="disabled"
     @update:model-value="emit('update:modelValue', $event as string)"
   />
   <Combobox
@@ -16,6 +17,7 @@
     :model-value="(modelValue as string)"
     :options="options"
     :placeholder="placeholder"
+    :disabled="disabled"
     @update:model-value="emit('update:modelValue', $event as string)"
     @update:query="emit('search', $event)"
   >
@@ -30,6 +32,7 @@
     :model-value="(modelValue as string[])"
     :options="options"
     :placeholder="__('Select tags')"
+    :disabled="disabled"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template #item-prefix="{ item }">
@@ -65,6 +68,7 @@
     class="w-full"
     :model-value="(modelValue as string)"
     :extensions="editorExtensions"
+    :editable="!disabled"
     :placeholder="__('Internal note. Type / for commands')"
     @update:model-value="emit('update:modelValue', $event ?? '')"
   >
@@ -97,6 +101,7 @@ const props = defineProps<{
   type: SavedReplyActionType;
   modelValue: string | string[];
   options: ActionOption[];
+  disabled?: boolean;
 }>();
 
 const emit = defineEmits<{

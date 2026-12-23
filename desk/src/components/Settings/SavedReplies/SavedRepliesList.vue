@@ -202,8 +202,10 @@ import { SavedReply, SavedReplyListResourceSymbol } from "../../../types";
 import ZapIcon from "~icons/lucide/zap";
 import SettingsLayoutBase from "../../layouts/SettingsLayoutBase.vue";
 import { activeFilter } from "./savedReplies";
+import { useCanEditSavedReply } from "./useCanEditSavedReply";
 
 const { getUser } = useUserStore();
+const canEdit = useCanEditSavedReply();
 const { disableGlobalScopeForSavedReplies, teamRestrictionApplied } =
   storeToRefs(useConfigStore());
 
@@ -247,10 +249,12 @@ const dropdownOptions = (savedReply: SavedReply) => [
     },
     icon: "lucide-copy",
   },
-  ...ConfirmDelete({
-    onConfirmDelete: () => deleteSavedReply(savedReply),
-    isConfirmingDelete,
-  }),
+  ...(canEdit(savedReply.owner)
+    ? ConfirmDelete({
+        onConfirmDelete: () => deleteSavedReply(savedReply),
+        isConfirmingDelete,
+      })
+    : []),
 ];
 
 const deleteSavedReply = (savedReply: SavedReply) => {
