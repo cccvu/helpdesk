@@ -3568,6 +3568,50 @@ class TestMergeAndSplitNeedWriteOnTheTickets(FrappeTestCase):
                     split_ticket(subject="Split", communication_id=name)
 
 
+SPLIT_KEY = "test_split_key"
+
+
+class TestSplitClearsNoCopyFields(FrappeTestCase):
+    """A split ticket starts without the source's no_copy values."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Adding a column is DDL, which commits: do it once for the class.
+        create_custom_field(
+            "HD Ticket",
+            {
+                "fieldname": SPLIT_KEY,
+                "label": "Test Split Key",
+                "fieldtype": "Data",
+                "unique": 1,
+                "no_copy": 1,
+            },
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        frappe.delete_doc("Custom Field", f"HD Ticket-{SPLIT_KEY}", force=True)
+        frappe.db.commit()
+        super().tearDownClass()
+
+    def test_split_of_a_ticket_with_a_unique_no_copy_value(self):
+        ticket = make_ticket(description="Keyed source", **{SPLIT_KEY: "key-1"})
+        communication = frappe.get_all(
+            "Communication",
+            filters={"reference_doctype": "HD Ticket", "reference_name": ticket.name},
+            pluck="name",
+        )[0]
+
+        split = split_ticket(subject="Split", communication_id=communication)
+
+        self.assertFalse(frappe.db.get_value("HD Ticket", split, SPLIT_KEY))
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, SPLIT_KEY), "key-1"
+        )
+
+
 class TestTicketDeleteRights(FrappeTestCase):
     """Only Agent Managers, System Managers and Administrator delete tickets,
     whatever the DocPerms or Custom DocPerms grant the Agent role."""

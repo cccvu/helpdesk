@@ -569,6 +569,9 @@ def duplicate_ticket(ticket_doc, subject):
     from copy import deepcopy
 
     new_ticket = deepcopy(ticket_doc)
+    # insert doesn't honour no_copy (copy_doc does, but resets owner): a unique one would collide
+    for field in frappe.get_meta("HD Ticket").get("fields", {"no_copy": 1}):
+        new_ticket.set(field.fieldname, None)
     new_ticket.subject = subject
     new_ticket.status = "Open"
     new_ticket.ticket_split_from = ticket_doc.name
