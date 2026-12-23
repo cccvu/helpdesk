@@ -411,8 +411,8 @@ class TestHDTicketComment(FrappeTestCase):
 
 
 class TestHDTicketCommentRights(FrappeTestCase):
-    """Only a comment's author or a manager changes, deletes or shares it, and
-    a comment's author is the user who posted it."""
+    """Only a comment's author or a manager changes or deletes it, no agent
+    shares it, and a comment's author is the user who posted it."""
 
     def setUp(self):
         frappe.set_user("Administrator")
@@ -475,6 +475,20 @@ class TestHDTicketCommentRights(FrappeTestCase):
             share_doc_as(
                 self.other, "HD Ticket Comment", self.note, self.other, write=1
             )
+        self.assertFalse(
+            frappe.db.exists(
+                "DocShare",
+                {"share_doctype": "HD Ticket Comment", "share_name": self.note},
+            )
+        )
+
+    def test_author_and_agent_manager_cannot_share_note(self):
+        for user in (self.author, self.manager):
+            with self.subTest(user=user):
+                with self.assertRaises(frappe.PermissionError):
+                    share_doc_as(
+                        user, "HD Ticket Comment", self.note, self.other, write=1
+                    )
         self.assertFalse(
             frappe.db.exists(
                 "DocShare",

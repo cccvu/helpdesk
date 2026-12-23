@@ -58,7 +58,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-01-13 11:47:02.079229",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HD Ticket Comment",
@@ -86,7 +86,7 @@
    "read": 1,
    "report": 1,
    "role": "Agent",
-   "share": 1,
+   "share": 0,
    "write": 1
   }
  ],

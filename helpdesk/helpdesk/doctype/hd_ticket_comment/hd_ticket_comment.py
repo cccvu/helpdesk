@@ -228,7 +228,8 @@ def get_preset_emojis():
 
 
 def has_permission(doc, ptype="read", user=None):
-    """Only a comment's author or a manager changes, deletes or shares it.
+    """Only a comment's author or a manager changes or deletes it. Agents hold
+    no share right on comments (role permissions); System Managers keep it.
 
     Judged by the stored comment's author, so a save can't change what is
     checked. A comment that isn't stored yet (a new one, or an upload to an
