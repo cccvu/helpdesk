@@ -29,9 +29,9 @@
         </div>
         <hr class="my-8" />
         <div>
-          <div class="text-base-semibold text-ink-gray-9">
+          <h2 class="text-base-semibold text-ink-gray-9">
             {{ __("Language & Time") }}
-          </div>
+          </h2>
           <div class="mt-6">
             <LanguageTimezoneSetting :user="user" />
           </div>

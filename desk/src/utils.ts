@@ -1,7 +1,14 @@
 import { useAuthStore } from "@/stores/auth";
 import type { DropdownOption } from "@/types";
 import { useClipboard } from "@vueuse/core";
-import { FeatherIcon, call, dayjsLocal, toast, useFileUpload } from "frappe-ui";
+import {
+  FeatherIcon,
+  call,
+  dayjs,
+  dayjsLocal,
+  toast,
+  useFileUpload,
+} from "frappe-ui";
 import { h, ref } from "vue";
 import zod from "zod";
 import LucideBrushCleaning from "~icons/lucide/brush-cleaning";
@@ -68,6 +75,12 @@ export function dateFormat(date, format?: string) {
   if (!date) return "";
   const tzDate = dayjsLocal(date);
   return tzDate.format(_format);
+}
+
+// Today's date in the site zone: server filters and working hours use it.
+export function siteToday(): string {
+  const zone = (window as any).timezone?.system;
+  return (zone ? dayjs().tz(zone) : dayjs()).format("YYYY-MM-DD");
 }
 
 export function timeAgo(date) {

@@ -93,7 +93,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Button
           variant="subtle"
-          :label="__('Reset to defaults')"
+          :label="__('Reset text and contrast')"
           @click="appearance.reset()"
         />
         <slot name="actions" />
@@ -151,6 +151,8 @@ const fontOptions: { value: Font; label: string; description: string }[] = [
 
 // @tailwindcss/forms hides the outline on focused inputs and adds a ring;
 // give the radios the same visible outline as the other controls instead.
+// A checked radio's dot is drawn from the surface token, so it shows in dark
+// mode too (the forms plugin's white dot vanishes on a light fill).
 const radioClasses =
-  "bg-transparent text-ink-gray-9 border-outline-gray-5 focus:ring-0 focus:ring-offset-0 focus-visible:[outline:2px_solid_var(--outline-gray-6)] focus-visible:[outline-offset:2px]";
+  "bg-transparent checked:bg-[radial-gradient(circle,var(--surface-base)_0_35%,transparent_40%)] text-ink-gray-9 border-outline-gray-5 focus:ring-0 focus:ring-offset-0 focus-visible:[outline:2px_solid_var(--outline-gray-6)] focus-visible:[outline-offset:2px]";
 </script>

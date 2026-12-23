@@ -96,7 +96,10 @@
       </template>
     </div>
     <div class="border-0 border-t my-3 border-outline-elevation-2 !-mx-3" />
-    <EmailContent :content="content" />
+    <EmailContent
+      :content="content"
+      :sender="sender.full_name || sender.name"
+    />
     <div class="flex flex-wrap gap-2">
       <AttachmentItem
         v-for="a in attachments"

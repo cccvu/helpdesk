@@ -2,19 +2,38 @@ import { computed, ref, watch, watchEffect } from "vue";
 import { defineStore } from "pinia";
 import { usePreferredContrast, useStorage } from "@vueuse/core";
 
-export type TextSize = "s" | "m" | "l" | "xl" | "xxl";
-export type Font = "inter" | "atkinson" | "system";
+const TEXT_SIZES = ["s", "m", "l", "xl", "xxl"] as const;
+const FONTS = ["inter", "atkinson", "system"] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
+export type Font = (typeof FONTS)[number];
 
 // Display preferences, stored per browser. Each one is applied as a data
 // attribute on <html> that index.css styles; at its default the attribute is
 // absent, so the default look is unchanged.
 export const useAppearanceStore = defineStore("appearance", () => {
-  const textSize = useStorage<TextSize>("appearance_text_size", "m", undefined, {
+  // A stored value outside the allowed set reads as the default.
+  const oneOf = <T extends string>(allowed: readonly T[], fallback: T) => ({
     writeDefaults: false,
+    serializer: {
+      read: (value: string) =>
+        (allowed as readonly string[]).includes(value)
+          ? (value as T)
+          : fallback,
+      write: (value: T) => value,
+    },
   });
-  const font = useStorage<Font>("appearance_font", "inter", undefined, {
-    writeDefaults: false,
-  });
+  const textSize = useStorage<TextSize>(
+    "appearance_text_size",
+    "m",
+    undefined,
+    oneOf(TEXT_SIZES, "m")
+  );
+  const font = useStorage<Font>(
+    "appearance_font",
+    "inter",
+    undefined,
+    oneOf(FONTS, "inter")
+  );
   // null follows the device's "increase contrast" setting.
   const contrast = useStorage<"more" | "standard" | null>(
     "appearance_contrast",

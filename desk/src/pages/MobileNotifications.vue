@@ -55,7 +55,7 @@
         </div>
         <div class="flex items-center gap-2">
           <div class="text-sm text-ink-gray-5">
-            {{ dayjs.tz(n.creation).fromNow() }}
+            {{ dayjsLocal(n.creation).fromNow() }}
           </div>
           <div
             v-if="!n.read"
@@ -73,7 +73,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { Breadcrumbs, dayjs, Tooltip } from "frappe-ui";
+import { Breadcrumbs, dayjsLocal, Tooltip } from "frappe-ui";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { useNotificationStore } from "@/stores/notification";
 import { ref } from "vue";
