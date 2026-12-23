@@ -17,7 +17,7 @@ from helpdesk.integrations.erpnext.utils import (
     sync_related_fields,
     validate_rename_conflict,
 )
-from helpdesk.utils import agent_only, get_customers, is_agent
+from helpdesk.utils import agent_only, get_customers, is_agent, is_agent_manager
 
 CUSTOMER_ROLES = ("HD Customer", "HD Customer Manager")
 
@@ -70,6 +70,29 @@ class HDCustomer(Document):
 
     def validate(self):
         self.validate_contacts()
+        self.validate_membership_change()
+
+    def validate_membership_change(self):
+        # membership grants portal roles, so a customer manager's own save may
+        # not change it; server code that sets ignore_permissions is trusted
+        if self.flags.ignore_permissions or is_agent_manager():
+            return
+        if self.membership_state(self) != self.membership_state(
+            self.get_doc_before_save()
+        ):
+            frappe.throw(
+                _("Only managers can change a customer's contacts"),
+                frappe.PermissionError,
+            )
+
+    @staticmethod
+    def membership_state(doc) -> tuple:
+        if not doc:
+            return (None, frozenset())
+        return (
+            doc.primary_contact or None,
+            frozenset((row.contact_name, bool(row.is_manager)) for row in doc.contacts),
+        )
 
     def validate_contacts(self):
         if not self.contacts:

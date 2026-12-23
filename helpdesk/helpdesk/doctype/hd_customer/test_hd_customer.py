@@ -19,7 +19,9 @@ from helpdesk.test_utils import (
     make_agent,
     make_agent_manager,
     make_ticket,
+    set_value_as,
     update_role_in_customer,
+    user_roles,
 )
 
 
@@ -516,6 +518,96 @@ class TestHDCustomer(FrappeTestCase):
 
         with self.assertRaises(frappe.ValidationError):
             customer.save()
+
+    def setup_portal_manager(self, prefix: str):
+        customer = create_customer(f"{prefix} Customer")
+        manager = create_contact(
+            f"{prefix}Manager", f"{prefix.lower()}-mgr@example.com"
+        )
+        member = create_contact(f"{prefix}Member", f"{prefix.lower()}-mbr@example.com")
+        victim = create_contact(f"{prefix}Victim", f"{prefix.lower()}-vic@example.com")
+        add_contact_in_customer(customer, manager["contact"], is_manager=True)
+        add_contact_in_customer(customer, member["contact"], is_manager=False)
+        return customer, manager, member, victim
+
+    def member_rows(self, customer: str) -> set:
+        rows = frappe.get_all(
+            "HD Customer Member",
+            filters={"parent": customer, "parenttype": "HD Customer"},
+            fields=["contact_name", "is_manager"],
+        )
+        return {(r.contact_name, bool(r.is_manager)) for r in rows}
+
+    def test_customer_manager_cannot_change_membership_by_save(self) -> None:
+        customer, manager, member, victim = self.setup_portal_manager("MbrGuard")
+        name = customer.name
+        rows = [
+            {"contact_name": manager["contact"], "is_manager": 1},
+            {"contact_name": member["contact"], "is_manager": 0},
+        ]
+        before_rows = self.member_rows(name)
+        victim_roles = user_roles(victim["user"])
+        member_roles = user_roles(member["user"])
+
+        attempts = {
+            "add a contact": {
+                "contacts": [
+                    *rows,
+                    {"contact_name": victim["contact"], "is_manager": 1},
+                ]
+            },
+            "promote a member": {
+                "contacts": [rows[0], {**rows[1], "is_manager": 1}],
+            },
+            "remove a member": {"contacts": [rows[0]]},
+            "set the primary": {"primary_contact": member["contact"]},
+        }
+        for label, values in attempts.items():
+            with self.subTest(label), self.assertRaisesRegex(
+                frappe.PermissionError, "change a customer's contacts"
+            ):
+                set_value_as(manager["user"], "HD Customer", name, values)
+
+        self.assertEqual(self.member_rows(name), before_rows)
+        self.assertFalse(frappe.db.get_value("HD Customer", name, "primary_contact"))
+        self.assertEqual(user_roles(victim["user"]), victim_roles)
+        self.assertEqual(user_roles(member["user"]), member_roles)
+
+    def test_customer_manager_still_edits_other_fields(self) -> None:
+        customer, manager, _, _ = self.setup_portal_manager("MbrFields")
+
+        set_value_as(
+            manager["user"], "HD Customer", customer.name, {"domain": "example.org"}
+        )
+
+        self.assertEqual(
+            frappe.db.get_value("HD Customer", customer.name, "domain"), "example.org"
+        )
+
+    def test_agent_manager_changes_membership_by_save(self) -> None:
+        customer, _, member, victim = self.setup_portal_manager("MbrAgentMgr")
+        agent_manager = make_agent_manager("mbr-agent-manager@example.com")
+        doc = frappe.get_doc("HD Customer", customer.name)
+        rows = [
+            {"contact_name": r.contact_name, "is_manager": r.is_manager}
+            for r in doc.contacts
+        ]
+
+        set_value_as(
+            agent_manager,
+            "HD Customer",
+            customer.name,
+            {
+                "contacts": [*rows, {"contact_name": victim["contact"]}],
+                "primary_contact": member["contact"],
+            },
+        )
+
+        self.assertIn((victim["contact"], False), self.member_rows(customer.name))
+        self.assertEqual(
+            frappe.db.get_value("HD Customer", customer.name, "primary_contact"),
+            member["contact"],
+        )
 
 
 def cleanup_customer_and_contact(customer_name: str, email: str) -> None:
