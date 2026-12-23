@@ -2,8 +2,10 @@ import { computed, ref, watch, watchEffect } from "vue";
 import { defineStore } from "pinia";
 import { usePreferredContrast, useStorage } from "@vueuse/core";
 
-export type TextSize = "s" | "m" | "l" | "xl" | "xxl";
-export type Font = "inter" | "atkinson" | "system";
+const TEXT_SIZES = ["s", "m", "l", "xl", "xxl"] as const;
+const FONTS = ["inter", "atkinson", "system"] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
+export type Font = (typeof FONTS)[number];
 
 // Display preferences, stored per browser. Each one is applied as a data
 // attribute on <html> that index.css styles; at its default the attribute is
@@ -24,13 +26,13 @@ export const useAppearanceStore = defineStore("appearance", () => {
     "appearance_text_size",
     "m",
     undefined,
-    oneOf(["s", "m", "l", "xl", "xxl"], "m")
+    oneOf(TEXT_SIZES, "m")
   );
   const font = useStorage<Font>(
     "appearance_font",
     "inter",
     undefined,
-    oneOf(["inter", "atkinson", "system"], "inter")
+    oneOf(FONTS, "inter")
   );
   // null follows the device's "increase contrast" setting.
   const contrast = useStorage<"more" | "standard" | null>(
