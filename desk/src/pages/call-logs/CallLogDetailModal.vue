@@ -98,10 +98,10 @@ import ContactsIcon from "@/components/icons/ContactsIcon.vue";
 import CalendarIcon from "@/components/icons/CalendarIcon.vue";
 import CheckCircleIcon from "@/components/icons/CheckCircleIcon.vue";
 import TicketIcon from "@/components/icons/TicketIcon.vue";
-import { FeatherIcon, Avatar, Tooltip, createResource, dayjs } from "frappe-ui";
+import { FeatherIcon, Avatar, Tooltip, createResource } from "frappe-ui";
 import { computed, h, nextTick, ref, watch } from "vue";
 import { formatDate } from "@vueuse/core";
-import { timeAgo } from "@/utils";
+import { dateFormat, timeAgo } from "@/utils";
 import { statusColorMap, statusLabelMap } from "./utils";
 import { useAuthStore } from "@/stores/auth";
 
@@ -238,7 +238,7 @@ function getCallLogDetail(row, log, columns = []) {
     };
   } else if (["modified", "creation"].includes(row)) {
     return {
-      label: dayjs(log[row]).format("ddd, MMM D, YYYY h:mm a"),
+      label: dateFormat(log[row], "ddd, MMM D, YYYY h:mm a"),
       timeAgo: timeAgo(log[row]),
     };
   }

@@ -89,7 +89,7 @@ import {
   Button,
   Dropdown,
   Tooltip,
-  dayjs,
+  dayjsLocal,
   toast,
 } from "frappe-ui";
 import { computed, inject, markRaw } from "vue";
@@ -133,7 +133,7 @@ const contactDetails = computed(() => [
     icon: markRaw(ModifiedIcon),
     value: `${__("Last seen")} ${
       props.contact.last_active
-        ? dayjs(props.contact.last_active).fromNow()
+        ? dayjsLocal(props.contact.last_active).fromNow()
         : __("Never")
     }`,
   },

@@ -204,6 +204,7 @@
 import { Link } from "@/components";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
+import { siteToday } from "@/utils";
 import {
   AxisChart,
   createResource,
@@ -504,13 +505,10 @@ function getChartType(chart: any) {
 }
 
 function getLastXDays(range: number = 30): string {
-  const today = new Date();
-  const lastXDate = new Date(today);
-  lastXDate.setDate(today.getDate() - range);
+  const to = siteToday();
+  const from = dayjs(to).subtract(range, "day").format("YYYY-MM-DD");
 
-  return `${dayjs(lastXDate).format("YYYY-MM-DD")},${dayjs(today).format(
-    "YYYY-MM-DD"
-  )}`;
+  return `${from},${to}`;
 }
 
 const showDatePicker = ref(false);
@@ -594,7 +592,7 @@ function formatter(range: string) {
 }
 
 function formatRange(date: string) {
-  const dateObj = new Date(date);
+  const dateObj = dayjs(date).toDate();
   return dateObj.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",

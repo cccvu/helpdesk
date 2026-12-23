@@ -227,6 +227,7 @@ import SearchMultiSelect from "@/components/SearchMultiSelect.vue";
 import { titleRuns } from "@/components/command-palette/paletteTypes";
 import { useShortcut } from "@/composables/shortcuts";
 import { __ } from "@/translation";
+import { dateFormat } from "@/utils";
 import {
   Breadcrumbs,
   createResource,
@@ -478,7 +479,7 @@ function formatDate(date: number | string) {
       return dayjs.unix(date).format(FORMAT);
     }
     // Handle string dates
-    return dayjs(date).format(FORMAT);
+    return dateFormat(date, FORMAT);
   } catch (error) {
     return "";
   }

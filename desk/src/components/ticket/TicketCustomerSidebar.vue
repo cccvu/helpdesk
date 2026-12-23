@@ -209,14 +209,14 @@ const ticketAdditionalInfo = computed(() => {
         label: field.label,
         value: ticket.data[field.fieldname],
       };
-      if (field.fieldtype === "Date") {
+      if (field.fieldtype === "Date" && option.value) {
         option.value = dayjs(option.value).format(
           window.date_format.toUpperCase()
         );
       }
-      if (field.fieldtype === "Datetime") {
-        // window.time_format
-        option.value = dayjs(option.value).format(
+      if (field.fieldtype === "Datetime" && option.value) {
+        option.value = dateFormat(
+          option.value,
           `${window.date_format.toUpperCase()} ${window.time_format}`
         );
       }
