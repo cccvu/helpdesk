@@ -1,11 +1,23 @@
 import DOMPurify from "dompurify";
 
 // DOMPurify, not sanitize-html (htmlparser2): it checks the browser's own parse,
-// so it can't disagree with how the page renders. Portal mail passes both.
+// so it can't disagree with how the page renders. The portal sanitizes a
+// message with sanitize-html first, then with DOMPurify here.
 
 // Email HTML is untrusted. A private instance keeps these settings and hooks
 // apart from any other user of DOMPurify on the page.
 const purify = DOMPurify(window);
+
+// Page HTML gets its own instance, so its link hook never reaches email.
+const pagePurify = DOMPurify(window);
+// Links open in a new tab, so following one never leaves the page (and loses
+// what was typed there). The author's own target is never kept.
+pagePurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A" && node.hasAttribute("href")) {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  }
+});
 
 // Plain formatting only, for HTML shown in the page itself.
 const PLAIN_TAGS = [
@@ -142,12 +154,12 @@ export function sanitizeQuotedEmail(html: string | null | undefined): string {
 
 /**
  * Sanitize admin-authored HTML shown in the live page (a ticket template's
- * description). Plain formatting and links only: no styles, classes, ids or
- * link targets.
+ * description). Formatting, links and images only; links open in a new tab.
+ * No styles, classes or ids.
  */
 export function sanitizePageHtml(html: string): string {
-  if (!html || !purify.isSupported) return "";
-  return purify.sanitize(html, {
+  if (!html || !pagePurify.isSupported) return "";
+  return pagePurify.sanitize(html, {
     ALLOWED_TAGS: PLAIN_TAGS,
     ALLOWED_ATTR: [
       "href",
