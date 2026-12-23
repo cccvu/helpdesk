@@ -17,7 +17,7 @@
     >
       <!-- custom fields descriptions -->
       <div v-if="Boolean(template.data?.about)" class="">
-        <div class="prose-f" v-html="sanitize(template.data.about)" />
+        <div class="prose-f" v-html="sanitizePageHtml(template.data.about)" />
       </div>
       <!-- custom fields -->
       <div
@@ -141,6 +141,7 @@ import {
   parseField,
   setupCustomizations,
 } from "@/composables/formCustomisation";
+import { sanitizePageHtml } from "@/emailHtml";
 import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
 import { capture } from "@/telemetry";
@@ -157,7 +158,6 @@ import {
   usePageMeta,
 } from "frappe-ui";
 import { useOnboarding } from "frappe-ui/frappe";
-import sanitizeHtml from "sanitize-html";
 import { computed, defineAsyncComponent, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import SearchArticles from "../../components/SearchArticles.vue";
@@ -288,12 +288,6 @@ const ticket = createResource({
     }
   },
 });
-
-function sanitize(html: string) {
-  return sanitizeHtml(html, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["img"]),
-  });
-}
 
 const breadcrumbs = computed(() => {
   const items = [

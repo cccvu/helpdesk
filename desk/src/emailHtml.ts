@@ -1,8 +1,68 @@
 import DOMPurify from "dompurify";
 
+// DOMPurify, not sanitize-html (htmlparser2): it checks the browser's own parse,
+// so it can't disagree with how the page renders. Portal mail passes both.
+
 // Email HTML is untrusted. A private instance keeps these settings and hooks
 // apart from any other user of DOMPurify on the page.
 const purify = DOMPurify(window);
+
+// Plain formatting only, for HTML shown in the page itself.
+const PLAIN_TAGS = [
+  "p",
+  "br",
+  "div",
+  "span",
+  "b",
+  "strong",
+  "i",
+  "em",
+  "u",
+  "s",
+  "strike",
+  "del",
+  "ins",
+  "sub",
+  "sup",
+  "small",
+  "big",
+  "tt",
+  "code",
+  "kbd",
+  "mark",
+  "abbr",
+  "cite",
+  "q",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "ul",
+  "ol",
+  "li",
+  "dl",
+  "dt",
+  "dd",
+  "pre",
+  "blockquote",
+  "table",
+  "caption",
+  "colgroup",
+  "col",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "td",
+  "th",
+  "a",
+  "img",
+  "font",
+  "center",
+];
 
 /**
  * Sanitize an email's HTML for display in the email frame.
@@ -49,61 +109,7 @@ export function sanitizeEmailHtml(html: string | null | undefined): string {
 export function sanitizeQuotedEmail(html: string | null | undefined): string {
   if (!html || !purify.isSupported) return "";
   return purify.sanitize(html, {
-    ALLOWED_TAGS: [
-      "p",
-      "br",
-      "div",
-      "span",
-      "b",
-      "strong",
-      "i",
-      "em",
-      "u",
-      "s",
-      "strike",
-      "del",
-      "ins",
-      "sub",
-      "sup",
-      "small",
-      "big",
-      "tt",
-      "code",
-      "kbd",
-      "mark",
-      "abbr",
-      "cite",
-      "q",
-      "h1",
-      "h2",
-      "h3",
-      "h4",
-      "h5",
-      "h6",
-      "hr",
-      "ul",
-      "ol",
-      "li",
-      "dl",
-      "dt",
-      "dd",
-      "pre",
-      "blockquote",
-      "table",
-      "caption",
-      "colgroup",
-      "col",
-      "thead",
-      "tbody",
-      "tfoot",
-      "tr",
-      "td",
-      "th",
-      "a",
-      "img",
-      "font",
-      "center",
-    ],
+    ALLOWED_TAGS: PLAIN_TAGS,
     ALLOWED_ATTR: [
       "href",
       "src",
@@ -128,6 +134,30 @@ export function sanitizeQuotedEmail(html: string | null | undefined): string {
       "lang",
       "start",
       "type",
+    ],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+  });
+}
+
+/**
+ * Sanitize admin-authored HTML shown in the live page (a ticket template's
+ * description). Plain formatting and links only: no styles, classes, ids or
+ * link targets.
+ */
+export function sanitizePageHtml(html: string): string {
+  if (!html || !purify.isSupported) return "";
+  return purify.sanitize(html, {
+    ALLOWED_TAGS: PLAIN_TAGS,
+    ALLOWED_ATTR: [
+      "href",
+      "src",
+      "alt",
+      "title",
+      "width",
+      "height",
+      "colspan",
+      "rowspan",
     ],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
