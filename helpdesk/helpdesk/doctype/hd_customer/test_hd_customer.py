@@ -1,6 +1,8 @@
 # Copyright (c) 2022, Frappe Technologies and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -400,6 +402,51 @@ class TestHDCustomer(FrappeTestCase):
                 frappe.set_user("Administrator")
             self.assertFalse(frappe.db.exists("HD Customer", customer.name))
             self.assertFalse(frappe.db.exists("HD Ticket", ticket.name))
+
+    def test_delete_customer_deletes_its_merged_tickets(self) -> None:
+        from helpdesk.api.customer import delete_customer
+
+        contact, customer, newer, _ = self.setup_customer_for_delete(
+            "Test Customer Merged", "delete-customer-merged@example.com"
+        )
+        older = make_ticket(customer=customer.name, contact=contact["contact"])
+        frappe.db.set_value("HD Ticket", older.name, "merged_with", newer.name)
+        frappe.db.set_value("HD Ticket", newer.name, "ticket_split_from", older.name)
+
+        delete_customer(customer.name, delete_tickets=True)
+
+        self.assertFalse(frappe.db.exists("HD Customer", customer.name))
+        self.assertFalse(frappe.db.exists("HD Ticket", older.name))
+        self.assertFalse(frappe.db.exists("HD Ticket", newer.name))
+
+    def test_delete_customer_changes_nothing_when_a_ticket_stays(self) -> None:
+        from helpdesk.api.customer import delete_customer
+
+        contact, customer, ticket, invitation = self.setup_customer_for_delete(
+            "Test Customer Atomic", "delete-customer-atomic@example.com"
+        )
+        other = make_ticket(customer=customer.name, contact=contact["contact"])
+        # a ticket outside the customer's links to one of its tickets
+        outside = make_ticket()
+        frappe.db.set_value("HD Ticket", outside.name, "merged_with", ticket.name)
+
+        frappe.db.savepoint("delete_customer")
+        with patch.object(frappe.db, "commit") as commit:
+            with self.assertRaises(frappe.LinkExistsError):
+                delete_customer(customer.name, delete_tickets=True)
+        # what the request handler does with the failed request
+        frappe.db.rollback(save_point="delete_customer")
+
+        commit.assert_not_called()
+        self.assertTrue(frappe.db.exists("HD Customer", customer.name))
+        for name in (ticket.name, other.name):
+            self.assertEqual(
+                frappe.db.get_value("HD Ticket", name, "customer"), customer.name
+            )
+        self.assertEqual(
+            frappe.db.get_value("User Invitation", invitation.name, "customer"),
+            customer.name,
+        )
 
     def setup_customer_for_delete(self, customer_name: str, email: str):
         for inv in frappe.db.get_all("User Invitation", {"email": email}, pluck="name"):

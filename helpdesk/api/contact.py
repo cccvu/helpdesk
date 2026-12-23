@@ -3,7 +3,6 @@ from typing import Literal
 import frappe
 from frappe import _
 from frappe.core.api.user_invitation import invite_by_email
-from frappe.desk.reportview import delete_bulk
 from frappe.utils import validate_phone_number_with_country_code
 
 from helpdesk.utils import get_country_from_timezone, get_customers, is_agent_manager
@@ -40,19 +39,22 @@ def search_contacts(
 @frappe.whitelist()
 def delete_contact(name: str, delete_tickets: bool = False):
     frappe.has_permission("Contact", "delete", throw=True)
-    # delete_bulk reports refused deletes instead of raising, so check up
-    # front, before the tickets are unlinked
+    # refuse up front, before the tickets are unlinked
     if delete_tickets and not is_agent_manager():
         frappe.throw(_("Only managers can delete tickets."), frappe.PermissionError)
 
     tickets = frappe.get_list("HD Ticket", filters={"contact": name}, pluck="name")
     frappe.has_permission("HD Ticket", "write", throw=True)
+    if delete_tickets:
+        frappe.has_permission("HD Ticket", "delete", throw=True)
+        for ticket in tickets:
+            frappe.has_permission("HD Ticket", "delete", doc=ticket, throw=True)
     if len(tickets) > 0:
         frappe.db.set_value("HD Ticket", tickets, "contact", None)
 
     if delete_tickets:
-        frappe.has_permission("HD Ticket", "delete", throw=True)
-        delete_bulk("HD Ticket", tickets)
+        # no per-ticket commits: a failed delete rolls back the whole request
+        delete_tickets_together(tickets)
 
     unlink_from_customers(name)
 
@@ -63,6 +65,26 @@ def delete_contact(name: str, delete_tickets: bool = False):
         None,
     )
     frappe.delete_doc("Contact", name)
+
+
+def delete_tickets_together(
+    tickets: list[str], ignore_permissions: bool = False
+) -> None:
+    """Delete tickets that may link to each other (a merge or a split), once
+    the links between them are cleared; links from other tickets still block."""
+    if not tickets:
+        return
+    for field in frappe.get_meta("HD Ticket").get_link_fields():
+        if field.options != "HD Ticket":
+            continue
+        frappe.db.set_value(
+            "HD Ticket",
+            {"name": ("in", tickets), field.fieldname: ("in", tickets)},
+            field.fieldname,
+            None,
+        )
+    for ticket in tickets:
+        frappe.delete_doc("HD Ticket", ticket, ignore_permissions=ignore_permissions)
 
 
 def unlink_from_customers(name: str):

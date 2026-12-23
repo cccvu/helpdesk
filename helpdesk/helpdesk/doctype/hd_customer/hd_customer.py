@@ -7,6 +7,7 @@ from frappe.core.api.user_invitation import invite_by_email
 from frappe.model.document import Document
 from frappe.utils import validate_email_address
 
+from helpdesk.api.contact import delete_tickets_together
 from helpdesk.integrations.erpnext.utils import (
     cascade_rename,
     in_cascade,
@@ -456,8 +457,7 @@ class HDCustomer(Document):
 
     def delete_linked_tickets(self) -> None:
         tickets = frappe.get_all("HD Ticket", {"customer": self.name}, pluck="name")
-        for ticket in tickets:
-            frappe.delete_doc("HD Ticket", ticket, ignore_permissions=True)
+        delete_tickets_together(tickets, ignore_permissions=True)
 
     def unlink_linked_tickets(self) -> None:
         frappe.db.set_value("HD Ticket", {"customer": self.name}, "customer", None)
