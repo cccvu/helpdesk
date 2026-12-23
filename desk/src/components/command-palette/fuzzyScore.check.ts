@@ -8,6 +8,7 @@ import { fuzzyScore, scoreCommand } from "./fuzzyScore";
 import {
   CONTEXT_WEIGHT,
   FLAT_OPTION_WEIGHT,
+  stripMarks,
   titleRuns,
   type Command,
 } from "./paletteTypes";
@@ -276,6 +277,13 @@ assert.deepEqual(
     { text: " b c", match: false },
   ],
   "nested and unclosed marks are removed"
+);
+
+// A search hit's palette title (searchCommands) drops only the markers.
+assert.equal(
+  stripMarks("Ann <a@b.c> <mark>login</mark> <b>x</b>"),
+  "Ann <a@b.c> login <b>x</b>",
+  "the palette title keeps angle-bracket text"
 );
 
 console.log("fuzzyScore: all checks passed");
