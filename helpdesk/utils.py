@@ -9,12 +9,21 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import Order
 from frappe.realtime import get_website_room
-from frappe.utils import floor
-from frappe.utils.safe_exec import get_safe_globals
+from frappe.utils import (
+    add_months,
+    add_to_date,
+    date_diff,
+    floor,
+    now_datetime,
+    time_diff_in_seconds,
+    today,
+)
 from frappe.utils.telemetry import capture as _capture
 from phonenumbers import NumberParseException
 from phonenumbers import PhoneNumberFormat as PNF
 from pypika.functions import Replace
+
+from helpdesk.data_template import UTILS
 
 
 def check_permissions(doctype, parent, doc=None):
@@ -169,7 +178,16 @@ def get_context(d: Document) -> dict:
     :param doc: `Document` to add in context
     :return: Context with `doc` and safe variables
     """
-    utils = get_safe_globals().get("frappe").get("utils")
+    # An allowlist, never Frappe's safe utils: some of those read files.
+    utils = frappe._dict(
+        UTILS,
+        add_months=add_months,
+        add_to_date=add_to_date,
+        date_diff=date_diff,
+        now_datetime=now_datetime,
+        time_diff_in_seconds=time_diff_in_seconds,
+        today=today,
+    )
     return {
         "doc": d.as_dict(),
         "frappe": frappe._dict(utils=utils),
