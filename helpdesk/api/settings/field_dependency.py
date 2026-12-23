@@ -190,6 +190,7 @@ def js_string(value):
 def generate_on_change_function(parent_child_mapping, parent_field, child_field):
     validate_dependency_fields(parent_field, child_field)
     script = f"function update_{child_field}(value){{\n"
+    script += "        let options\n"  # never an implicit global
     first = True
     for parent, children in parent_child_mapping.items():
         options = ",".join([js_string(child) for child in children])
