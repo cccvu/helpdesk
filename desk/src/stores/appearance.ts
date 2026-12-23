@@ -9,12 +9,29 @@ export type Font = "inter" | "atkinson" | "system";
 // attribute on <html> that index.css styles; at its default the attribute is
 // absent, so the default look is unchanged.
 export const useAppearanceStore = defineStore("appearance", () => {
-  const textSize = useStorage<TextSize>("appearance_text_size", "m", undefined, {
+  // A stored value outside the allowed set reads as the default.
+  const oneOf = <T extends string>(allowed: readonly T[], fallback: T) => ({
     writeDefaults: false,
+    serializer: {
+      read: (value: string) =>
+        (allowed as readonly string[]).includes(value)
+          ? (value as T)
+          : fallback,
+      write: (value: T) => value,
+    },
   });
-  const font = useStorage<Font>("appearance_font", "inter", undefined, {
-    writeDefaults: false,
-  });
+  const textSize = useStorage<TextSize>(
+    "appearance_text_size",
+    "m",
+    undefined,
+    oneOf(["s", "m", "l", "xl", "xxl"], "m")
+  );
+  const font = useStorage<Font>(
+    "appearance_font",
+    "inter",
+    undefined,
+    oneOf(["inter", "atkinson", "system"], "inter")
+  );
   // null follows the device's "increase contrast" setting.
   const contrast = useStorage<"more" | "standard" | null>(
     "appearance_contrast",
