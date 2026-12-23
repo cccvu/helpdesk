@@ -79,6 +79,12 @@ class HelpdeskSearch(SQLiteSearch):
         },
     }
 
+    def index_doc(self, doctype, docname):
+        """Index a document in place of its existing rows: the core method only
+        inserts, and runs on every save that changes an indexed field."""
+        self.remove_doc(doctype, docname)
+        super().index_doc(doctype, docname)
+
     def search(self, query, title_only: bool = False, filters: dict | None = None):
         # The core search puts each filter's key into its query as a column
         # name, so only the index's own filter columns are kept.
@@ -172,6 +178,8 @@ class HelpdeskSearch(SQLiteSearch):
                 and type(doc.reference_name) is str
             ):
                 document["reference_name"] = str(doc.reference_name)
+                # The permission prefilter matches on reference_ticket only.
+                document["reference_ticket"] = str(doc.reference_name)
 
         if doc.doctype == "HD Ticket":
             document["reference_ticket"] = str(doc.name)

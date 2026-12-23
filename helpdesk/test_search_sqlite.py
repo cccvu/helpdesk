@@ -168,3 +168,114 @@ class TestSearchHidesNotesFromNonAgents(FrappeTestCase):
         self.assertNotIn("HD Ticket Comment", get_filter_options()["doctypes"])
         frappe.set_user(NOTE_AGENT)
         self.assertIn("HD Ticket Comment", get_filter_options()["doctypes"])
+
+
+MAIL_WORD = "quokkamailword"
+MAIL_INDEX = "test_mail_search.db"
+OTHER_REQUESTER = "helpdesk-search-other@example.com"
+
+
+class TestSearchFindsEmails(FrappeTestCase):
+    """Email text (sent and received Communication content) is found by
+    anyone who can read the ticket, each document has one index row, and a
+    requester finds only the emails of tickets they can read. Runs against a
+    throwaway index so the site's own one is never touched."""
+
+    def setUp(self):
+        create_user(RESTRICTED_USER).add_roles("HD Customer")
+        create_user(OTHER_REQUESTER).add_roles("HD Customer")
+        make_agent(NOTE_AGENT)
+        self.index = HelpdeskSearch(db_name=MAIL_INDEX)
+        self.index.drop_index()
+        self.index._ensure_fts_table()
+        self.addCleanup(self.index.drop_index)
+
+        # The word is only in the emails, never in a ticket's subject or description.
+        self.own_ticket = make_ticket(
+            subject="Mail search own", description="Own", raised_by=RESTRICTED_USER
+        )
+        self.other_ticket = make_ticket(
+            subject="Mail search other", description="Other", raised_by=OTHER_REQUESTER
+        )
+        add_message(
+            self.own_ticket.name, "Sent", NOTE_AGENT, subject=f"Sent {MAIL_WORD}"
+        )
+        add_message(
+            self.own_ticket.name,
+            "Received",
+            RESTRICTED_USER,
+            subject=f"Got {MAIL_WORD}",
+        )
+        add_message(
+            self.other_ticket.name,
+            "Received",
+            OTHER_REQUESTER,
+            subject=f"Other {MAIL_WORD}",
+        )
+        self.mails = {
+            (ticket, direction): frappe.db.get_value(
+                "Communication",
+                {"reference_name": ticket, "sent_or_received": direction},
+                "name",
+            )
+            for ticket, direction in (
+                (self.own_ticket.name, "Sent"),
+                (self.own_ticket.name, "Received"),
+                (self.other_ticket.name, "Received"),
+            )
+        }
+        for ticket in (self.own_ticket, self.other_ticket):
+            self.index.index_doc("HD Ticket", ticket.name)
+        for mail in self.mails.values():
+            self.index.index_doc("Communication", mail)
+
+        searches = patch(
+            "helpdesk.search_sqlite.HelpdeskSearch",
+            lambda: HelpdeskSearch(db_name=MAIL_INDEX),
+        )
+        searches.start()
+        self.addCleanup(searches.stop)
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def found_as(self, user: str) -> set[str]:
+        frappe.set_user(user)
+        result = search(MAIL_WORD)
+        return {r["name"] for r in result["results"] if r["doctype"] == "Communication"}
+
+    def test_agents_find_sent_and_received_emails_through_the_prefilter(self):
+        frappe.set_user(NOTE_AGENT)
+        self.assertIn("reference_ticket", HelpdeskSearch().get_search_filters())
+
+        self.assertEqual(self.found_as(NOTE_AGENT), set(self.mails.values()))
+
+    def test_reindexing_a_document_leaves_one_row(self):
+        mail = self.mails[(self.own_ticket.name, "Sent")]
+        for doctype, name in (
+            ("HD Ticket", self.own_ticket.name),
+            ("Communication", mail),
+        ):
+            with self.subTest(doctype=doctype):
+                self.index.index_doc(doctype, name)
+                rows = self.index.sql(
+                    "SELECT COUNT(*) AS n FROM search_fts WHERE doc_id = ?",
+                    (f"{doctype}:{name}",),
+                    read_only=True,
+                )
+                self.assertEqual(rows[0]["n"], 1)
+
+    def test_requesters_find_emails_on_their_tickets_only(self):
+        own = {
+            self.mails[(self.own_ticket.name, "Sent")],
+            self.mails[(self.own_ticket.name, "Received")],
+        }
+        for limit in (500, 0):  # exact prefilter, then filtered after the search
+            with self.subTest(prefilter_limit=limit), patch(
+                "helpdesk.search_sqlite.PREFILTER_LIMIT", limit
+            ):
+                self.assertEqual(self.found_as(RESTRICTED_USER), own)
+                self.assertEqual(
+                    self.found_as(OTHER_REQUESTER),
+                    {self.mails[(self.other_ticket.name, "Received")]},
+                )
