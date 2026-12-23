@@ -16,6 +16,8 @@ from helpdesk.api.settings.field_dependency import (
 from helpdesk.test_utils import (
     DEFAULT_FIELD_DEPENDENCY_MAPPING,
     create_field_dependency,
+    make_agent,
+    make_agent_manager,
 )
 
 DEPENDENCY_NAME = "Field Dependency-ticket_type-priority"
@@ -226,6 +228,21 @@ class TestFieldDependencyScripts(FrappeTestCase):
             "Property Setter", {"doc_type": "HD Ticket", "field_name": TEST_CHILD}
         )
         frappe.clear_cache(doctype="HD Ticket")
+
+    def test_reading_a_dependency_needs_read_permission(self):
+        create_field_dependency(TEST_PARENT, TEST_CHILD, '{"Bug":["A"]}', "{}")
+
+        agent = make_agent("dependency@agent.test")
+        manager = make_agent_manager("dependency@manager.test")
+
+        frappe.set_user(agent)
+        for name in (TEST_SCRIPT, "Field Dependency-no-such"):
+            with self.subTest(name=name):
+                with self.assertRaises(frappe.PermissionError):
+                    get_field_dependency(name)
+
+        frappe.set_user(manager)
+        self.assertEqual(get_field_dependency(TEST_SCRIPT).child_field, TEST_CHILD)
 
     def test_values_are_written_as_json_strings(self):
         options = {

@@ -20,7 +20,10 @@ def get_field_dependency(name: str):
     if not name:
         return None
 
+    # Before the lookup, so a refused caller can't tell which names exist.
+    frappe.has_permission("HD Form Script", "read", throw=True)
     doc = frappe.get_doc("HD Form Script", name)
+    doc.check_permission("read")
 
     res = frappe._dict()
     res["name"] = doc.name
