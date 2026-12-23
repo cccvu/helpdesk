@@ -474,9 +474,13 @@ function formatDate(date: number | string) {
   if (!date) return "";
   let FORMAT = "MMM D, YYYY hh:mm A";
   try {
-    // Handle Unix timestamp (seconds) - use dayjs.unix()
+    // The search index stores a naive site-zone datetime as a timestamp read
+    // in the server's zone (UTC): recover the site time, then convert it.
     if (typeof date === "number") {
-      return dayjs.unix(date).format(FORMAT);
+      return dateFormat(
+        dayjs.unix(date).utc().format("YYYY-MM-DD HH:mm:ss"),
+        FORMAT
+      );
     }
     // Handle string dates
     return dateFormat(date, FORMAT);
