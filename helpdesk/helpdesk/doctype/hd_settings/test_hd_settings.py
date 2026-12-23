@@ -97,3 +97,56 @@ class TestHDSettings(FrappeTestCase):
         )
         self.assertTrue(standard)
         self.assertEqual(custom, standard)
+
+    def test_guest_create_permission_follows_the_setting(self):
+        for allowed in (0, 1, 0):
+            with self.subTest(allow_anyone_to_create_tickets=allowed):
+                save_hd_settings_as(
+                    "Administrator", allow_anyone_to_create_tickets=allowed
+                )
+                self.assertEqual(
+                    frappe.has_permission("HD Ticket", "create", user="Guest"),
+                    bool(allowed),
+                )
+
+    def test_turning_guest_tickets_off_removes_only_the_guest_owner_rule(self):
+        save_hd_settings_as("Administrator", allow_anyone_to_create_tickets=1)
+        # Each differs from the removed rule (Guest, level 0, owner only) in one
+        # key. The level-1 rule needs a level-0 Guest rule to stay valid.
+        kept = {
+            ("HD Customer", 0, 1),
+            ("Guest", 0, 0),
+            ("Guest", 1, 1),
+        }
+        names = [
+            frappe.get_doc(
+                {
+                    "doctype": "Custom DocPerm",
+                    "parent": "HD Ticket",
+                    "parenttype": "DocType",
+                    "parentfield": "permissions",
+                    "role": role,
+                    "permlevel": permlevel,
+                    "if_owner": if_owner,
+                    "read": 1,
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+            for role, permlevel, if_owner in sorted(kept)
+        ]
+        self.addCleanup(frappe.clear_cache, doctype="HD Ticket")
+        self.addCleanup(frappe.db.delete, "Custom DocPerm", {"name": ["in", names]})
+
+        save_hd_settings_as(self.manager, allow_anyone_to_create_tickets=0)
+
+        rules = {
+            (p.role, p.permlevel, p.if_owner)
+            for p in frappe.get_all(
+                "Custom DocPerm",
+                filters={"parent": "HD Ticket"},
+                fields=["role", "permlevel", "if_owner"],
+            )
+        }
+        self.assertLessEqual(kept, rules)
+        self.assertNotIn(("Guest", 0, 1), rules)
