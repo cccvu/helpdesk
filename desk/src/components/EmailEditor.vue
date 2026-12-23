@@ -115,8 +115,8 @@
           >
             <summary
               class="collapse"
-              :aria-label="__('Show quoted text')"
-              :title="__('Show quoted text')"
+              :aria-label="__('Quoted text')"
+              :title="__('Quoted text')"
               >...</summary
             >
             <div

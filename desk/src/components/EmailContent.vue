@@ -31,9 +31,9 @@ const appearance = useAppearanceStore();
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 let refitFrame = 0;
-// Content whose height depends on the frame's (an @media (max-height) rule, an
-// endless animation) would refit forever; every such cycle includes a shrink.
-const MAX_SHRINKS_PER_LOAD = 20;
+// Content whose height depends on the frame's (an @media (max-height) rule)
+// never settles; each cycle shrinks, so unsettled shrinks in a row are capped.
+const MAX_UNSETTLED_SHRINKS = 20;
 let shrinks = 0;
 const _content = ref(stripEmailColors(sanitizeEmailHtml(props.content)));
 
@@ -100,8 +100,8 @@ function replaceReplyToContent(
 
   const summary = doc.createElement("summary");
   summary.classList.add("collapse");
-  summary.setAttribute("aria-label", __("Show quoted text"));
-  summary.setAttribute("title", __("Show quoted text"));
+  summary.setAttribute("aria-label", __("Quoted text"));
+  summary.setAttribute("title", __("Quoted text"));
   summary.textContent = "...";
   wrapper.appendChild(summary);
 
@@ -120,7 +120,14 @@ function replaceReplyToContent(
     const replyToContentIndex = allSiblings.indexOf(replyToContentElement);
     const followingSiblings = allSiblings.slice(replyToContentIndex + 1);
 
-    if (followingSiblings.length === 0) return;
+    // Nothing follows to fold: unwrap the marker, keeping its content, so the
+    // next lookup can't find it again.
+    if (followingSiblings.length === 0) {
+      replyToContentElement.replaceWith(
+        ...Array.from(replyToContentElement.childNodes)
+      );
+      return;
+    }
 
     const clonedFollowingSiblings = followingSiblings.map((sibling) =>
       sibling.cloneNode(true)
@@ -158,6 +165,7 @@ const htmlContent = computed(
         --bg-surface-gray-3: #343434;
         --bg-surface-gray-4: #424242;
       }
+      /* Keep the toggle's styles in step with .replied-content in index.css. */
       .replied-content .collapse {
         margin: 10px 0 10px 0;
         visibility: visible;
@@ -342,9 +350,12 @@ function setFrameHeight(iframe: HTMLIFrameElement, height: number): boolean {
   const current = parseFloat(iframe.style.height || "0");
   // Without the 1px tolerance, content sized to the frame (100vh) would grow
   // it a pixel at a time.
-  if (Math.abs(height - current) <= 1) return false;
+  if (Math.abs(height - current) <= 1) {
+    shrinks = 0; // settled: later shrinks are the reader's (a quote closes)
+    return false;
+  }
   if (height < current) {
-    if (shrinks >= MAX_SHRINKS_PER_LOAD) return false;
+    if (shrinks >= MAX_UNSETTLED_SHRINKS) return false;
     shrinks++;
   }
   iframe.style.height = height + "px";

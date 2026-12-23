@@ -116,7 +116,7 @@ body {
 }
 
 
-/* replied content css */
+/* replied content css; keep in step with the frame's copy in EmailContent.vue */
 .replied-content .collapse {
     margin: 10px 0 10px 0;
     visibility: visible;
