@@ -1,12 +1,17 @@
 import TicketPriority from "@/components/TicketPriority.vue";
 import { router } from "@/router";
-import { GROUP, stripTags, type Command, type SearchItem } from "./paletteTypes";
+import {
+  GROUP,
+  stripMarks,
+  type Command,
+  type SearchItem,
+} from "./paletteTypes";
 
 /** Server full-text hits; `rank` keeps the server's relevance order. */
 export function searchCommands(items: SearchItem[]): Command[] {
   return items.map((item, index) => ({
     id: `search-${item.doctype}-${item.name}`,
-    title: stripTags(item.title || item.content || item.name),
+    title: stripMarks(item.title || item.content || item.name),
     // The index's own highlighting — it knows which words matched.
     marked: item.title || item.content || item.name,
     subtitle: searchSubtitle(item),
