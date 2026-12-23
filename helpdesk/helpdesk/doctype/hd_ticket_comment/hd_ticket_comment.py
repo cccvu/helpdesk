@@ -144,8 +144,14 @@ def get_reactions(comment: str):
     if not frappe.db.get_single_value("HD Settings", "enable_comment_reactions"):
         return []
 
-    if not frappe.db.exists("HD Ticket Comment", comment):
-        frappe.throw(_("Comment not found"))
+    # one refusal for a missing comment and an unreadable one, so names can't be probed
+    ticket = frappe.db.get_value("HD Ticket Comment", comment, "reference_ticket")
+    if (
+        not ticket
+        or not frappe.db.exists("HD Ticket", ticket)
+        or not frappe.has_permission("HD Ticket", "read", doc=ticket)
+    ):
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
 
     doc = frappe.get_doc("HD Ticket Comment", comment)
     current_user = frappe.session.user
