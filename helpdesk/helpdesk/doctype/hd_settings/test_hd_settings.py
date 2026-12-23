@@ -43,6 +43,15 @@ class TestHDSettings(FrappeTestCase):
             frappe.db.get_single_value("HD Settings", "brand_name"), "Desk"
         )
 
+    def test_brand_name_is_stored_as_plain_text(self):
+        self.addCleanup(frappe.db.set_single_value, "HD Settings", "brand_name", "")
+
+        save_hd_settings_as(self.manager, brand_name="Acme <b>Desk</b> <img src=x>")
+
+        self.assertEqual(
+            frappe.db.get_single_value("HD Settings", "brand_name"), "Acme Desk"
+        )
+
     def test_agent_manager_turns_guest_tickets_off(self):
         save_hd_settings_as("Administrator", allow_anyone_to_create_tickets=1)
         guest_rules = get_guest_ticket_permissions()

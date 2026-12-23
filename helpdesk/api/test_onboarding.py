@@ -153,6 +153,15 @@ class TestInvitationTitleOverride(FrappeTestCase):
             self._invitation()._get_email_title(), f"{BRAND} on {app_title}"
         )
 
+    def test_title_is_plain_text_for_a_stored_markup_brand(self):
+        # set_single_value skips validate, as for a value saved before it.
+        frappe.db.set_single_value("HD Settings", "brand_name", "<b>Acme</b> <Desk")
+
+        title = self._invitation()._get_email_title()
+
+        self.assertTrue(title.startswith("Acme Desk on "), title)
+        self.assertNotIn("<", title)
+
     def test_title_falls_back_to_app_title(self):
         self.assertEqual(
             self._invitation()._get_email_title(),
