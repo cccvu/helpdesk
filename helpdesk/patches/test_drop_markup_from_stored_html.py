@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -23,6 +24,11 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
     older release would have stored them."""
 
     def setUp(self) -> None:
+        # The patch commits each batch and a new ticket's notification mail
+        # commits too; hold every commit so tearDown's rollback undoes the test.
+        patcher = mock.patch.object(frappe.db, "commit")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.ticket = make_ticket(subject="patch test", description="<p>x</p>")
         self.mention = f"<p>{make_mention_html('a@b.c', 'Ann Lee')} hi</p>"
         self.comment = frappe.get_doc(
@@ -68,12 +74,7 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
         frappe.db.rollback()
 
     def run_patch(self):
-        # The patch commits each batch; keep the test's transaction.
-        commit, frappe.db.commit = frappe.db.commit, lambda: None
-        try:
-            patch.execute()
-        finally:
-            frappe.db.commit = commit
+        patch.execute()
 
     def test_planted_values_are_sanitized_and_real_mentions_kept(self) -> None:
         self.run_patch()

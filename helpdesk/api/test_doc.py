@@ -104,9 +104,14 @@ class TestListGroupBy(FrappeTestCase):
             "HD Article Category", category_name="Unshared group"
         ).insert()
         untitled = frappe.new_doc("HD Article Category", category_name="").insert()
+        # published: a user without a role lists only published articles
         articles = {
             category: frappe.new_doc(
-                "HD Article", title=f"Fallback {category}", category=category
+                "HD Article",
+                title=f"Fallback {category}",
+                category=category,
+                status="Published",
+                content="<p>Fallback</p>",
             )
             .insert()
             .name
