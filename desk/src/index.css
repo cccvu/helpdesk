@@ -129,6 +129,14 @@ body {
     width: 23px;
     justify-content: center;
     border-radius: 5px;
+    list-style: none;
+}
+.replied-content .collapse::-webkit-details-marker {
+  display: none;
+}
+.replied-content .collapse:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 .replied-content .collapse:hover {
   background: #dadce0;
@@ -139,15 +147,6 @@ body {
 }
 [data-theme="dark"] .replied-content .collapse:hover {
   background: #525252;
-}
-.replied-content .collapse + input {
-  display: none;
-}
-.replied-content .collapse + input + div {
-  display: none;
-}
-.replied-content .collapse + input:checked + div {
-  display: block;
 }
 
 
