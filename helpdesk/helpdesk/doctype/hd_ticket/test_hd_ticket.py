@@ -881,18 +881,49 @@ class TestHDTicket(FrappeTestCase):
             len(comments), 3
         )  # 2 original comments + 1 merge comment (Ticket 1 merged into Ticket 2)
 
+    def merge_footprint(self, *tickets) -> dict:
+        """The notes and emails on each ticket, which a merge would add to."""
+        return {
+            ticket: (
+                frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket}),
+                frappe.db.count(
+                    "Communication",
+                    {"reference_doctype": "HD Ticket", "reference_name": ticket},
+                ),
+            )
+            for ticket in tickets
+        }
+
     def test_merge_refuses_a_merged_target(self):
         source = make_ticket(description="Merge source")
+        add_comment(source.name, "Note on the source")
         merged = make_ticket(description="Already merged")
         final = make_ticket(description="Final target")
         merge_ticket(source=merged.name, target=final.name)
+        before = self.merge_footprint(source.name, merged.name)
 
         with self.assertRaises(frappe.ValidationError):
             merge_ticket(source=source.name, target=merged.name)
 
+        self.assertEqual(self.merge_footprint(source.name, merged.name), before)
         source.reload()
         self.assertFalse(source.is_merged)
         self.assertNotEqual(source.status, "Closed")
+
+    def test_merge_refuses_a_merged_source(self):
+        source = make_ticket(description="Merge source")
+        add_comment(source.name, "Note on the source")
+        first = make_ticket(description="First target")
+        second = make_ticket(description="Second target")
+        merge_ticket(source=source.name, target=first.name)
+        before = self.merge_footprint(source.name, second.name)
+
+        with self.assertRaises(frappe.ValidationError):
+            merge_ticket(source=source.name, target=second.name)
+
+        self.assertEqual(self.merge_footprint(source.name, second.name), before)
+        source.reload()
+        self.assertEqual(source.merged_with, first.name)
 
     def test_reply_to_merged_ticket_redirects_to_target(self):
         source = make_ticket(description="Merged source")
@@ -3417,6 +3448,16 @@ class TestMergeKeepsCustomFlags(FrappeTestCase):
         merge_ticket(source=source.name, target=target.name)
 
         self.assertEqual(frappe.db.get_value("HD Ticket", target.name, MERGE_FLAG), 1)
+
+    def test_a_refused_merge_sets_no_flag(self):
+        source = make_ticket(description="Flagged source", **{MERGE_FLAG: 1})
+        merged = make_ticket(description="Merged target")
+        merge_ticket(source=merged.name, target=make_ticket().name)
+
+        with self.assertRaises(frappe.ValidationError):
+            merge_ticket(source=source.name, target=merged.name)
+
+        self.assertFalse(frappe.db.get_value("HD Ticket", merged.name, MERGE_FLAG))
 
 
 class TestTicketDeleteRights(FrappeTestCase):

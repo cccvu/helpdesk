@@ -149,7 +149,8 @@ class HelpdeskSearch(SQLiteSearch):
 
     @staticmethod
     def _ticket_of(result: dict) -> str | None:
-        """Communication rows carry their ticket in reference_name, not reference_ticket."""
+        """Rows indexed before Communications stored reference_ticket carry the
+        ticket in reference_name only; drop the fallback once indexes are rebuilt."""
         return result.get("reference_ticket") or result.get("reference_name")
 
     def _get_accessible_tickets(self):

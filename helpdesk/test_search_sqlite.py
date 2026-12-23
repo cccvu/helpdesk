@@ -53,7 +53,7 @@ class TestSearchPermissionFilter(FrappeTestCase):
         rows = [
             {"reference_ticket": self.own_ticket.name},
             {"reference_ticket": self.other_ticket.name},
-            # Communication rows carry the ticket in reference_name only.
+            # Rows indexed before Communications stored reference_ticket.
             {"reference_ticket": None, "reference_name": self.own_ticket.name},
             # No resolvable ticket: must fail closed.
             {"reference_ticket": None, "reference_name": None},
@@ -245,10 +245,13 @@ class TestSearchFindsEmails(FrappeTestCase):
         return {r["name"] for r in result["results"] if r["doctype"] == "Communication"}
 
     def test_agents_find_sent_and_received_emails_through_the_prefilter(self):
-        frappe.set_user(NOTE_AGENT)
-        self.assertIn("reference_ticket", HelpdeskSearch().get_search_filters())
+        # An agent reads every ticket on the site: raise the limit so the
+        # prefilter applies however many tickets the test site holds.
+        with patch("helpdesk.search_sqlite.PREFILTER_LIMIT", 10_000):
+            frappe.set_user(NOTE_AGENT)
+            self.assertIn("reference_ticket", HelpdeskSearch().get_search_filters())
 
-        self.assertEqual(self.found_as(NOTE_AGENT), set(self.mails.values()))
+            self.assertEqual(self.found_as(NOTE_AGENT), set(self.mails.values()))
 
     def test_reindexing_a_document_leaves_one_row(self):
         mail = self.mails[(self.own_ticket.name, "Sent")]
