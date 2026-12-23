@@ -339,6 +339,8 @@ def merge_ticket(source: str, target: str):
         frappe.throw(_("Target ticket does not exist"))
     if source == target:
         frappe.throw(_("Source and target ticket cannot be same"))
+    if frappe.db.get_value("HD Ticket", target, "is_merged"):
+        frappe.throw(_("Target ticket is already merged into another ticket"))
 
     copy_custom_check_flags(source, target)
 

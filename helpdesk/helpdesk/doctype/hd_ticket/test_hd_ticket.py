@@ -881,6 +881,19 @@ class TestHDTicket(FrappeTestCase):
             len(comments), 3
         )  # 2 original comments + 1 merge comment (Ticket 1 merged into Ticket 2)
 
+    def test_merge_refuses_a_merged_target(self):
+        source = make_ticket(description="Merge source")
+        merged = make_ticket(description="Already merged")
+        final = make_ticket(description="Final target")
+        merge_ticket(source=merged.name, target=final.name)
+
+        with self.assertRaises(frappe.ValidationError):
+            merge_ticket(source=source.name, target=merged.name)
+
+        source.reload()
+        self.assertFalse(source.is_merged)
+        self.assertNotEqual(source.status, "Closed")
+
     def test_reply_to_merged_ticket_redirects_to_target(self):
         source = make_ticket(description="Merged source")
         target = make_ticket(description="Merge target")
