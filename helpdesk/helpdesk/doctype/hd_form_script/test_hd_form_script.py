@@ -507,7 +507,7 @@ class TestFieldDependencyScripts(FrappeTestCase):
         )
         for right in ("create", "write", "delete", "share"):
             self.assertEqual(perms["System Manager"].get(right), 1)
-        self.assertEqual(perms["HD Customer"], {"read": 1, "role": "HD Customer"})
+        self.assertEqual(set(perms), {"System Manager", "Agent Manager"})
 
 
 def insert_standard_script(name, script, enabled=1):
