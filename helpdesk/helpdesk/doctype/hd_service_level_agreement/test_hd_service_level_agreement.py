@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2018, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, get_datetime
@@ -109,6 +111,20 @@ class TestHDServiceLevelAgreement(FrappeTestCase):
         for log in logged:
             self.assertEqual(log.method, "SLA condition failed")
             self.assertEqual(log.error, f"{broken.name}: KeyError")
+
+    def test_lost_transaction_in_a_condition_propagates(self):
+        from helpdesk.helpdesk.doctype.hd_service_level_agreement.utils import (
+            condition_matches,
+        )
+
+        sla = frappe._dict(name="Lost SLA", condition="True")
+        frappe.flags.mute_messages = False
+        for error in (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+            with self.subTest(error=error.__name__), patch.object(
+                frappe, "safe_eval", side_effect=error("lost")
+            ), self.assertRaises(error):
+                condition_matches(sla, {})
+            self.assertFalse(frappe.flags.mute_messages)
 
     def test_sla_creation(self):
         sla = make_sla("Test SLA")
