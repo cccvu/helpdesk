@@ -269,11 +269,13 @@ const getSavedReplyData = createResource({
   },
 });
 
-// A stored reply stays read-only until it has loaded and its owner is known
+// A stored reply stays read-only until it has loaded and its owner is known.
+// A reply created in this view is the user's own, also once it is saved.
+const openedNew = !savedRepliesActiveScreen.value.data?.name;
 const canEdit = computed(() =>
   getSavedReplyData.data
     ? canEditSavedReply(getSavedReplyData.data.owner)
-    : !savedRepliesActiveScreen.value.data?.name
+    : openedNew
 );
 
 const getTeamsListResource = createListResource({
