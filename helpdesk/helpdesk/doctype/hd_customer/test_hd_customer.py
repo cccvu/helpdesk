@@ -620,6 +620,57 @@ class TestHDCustomer(FrappeTestCase):
         self.assertEqual(user_roles(victim["user"]), victim_roles)
         self.assertEqual(user_roles(member["user"]), member_roles)
 
+    def test_customer_manager_cannot_change_a_member_row_directly(self) -> None:
+        from frappe.client import save
+
+        customer, manager, member, victim = self.setup_portal_manager("MbrRow")
+        name = customer.name
+        row = frappe.get_all(
+            "HD Customer Member",
+            filters={"parent": name, "contact_name": member["contact"]},
+            pluck="name",
+        )[0]
+        before_rows = self.member_rows(name)
+        member_roles = user_roles(member["user"])
+        victim_roles = user_roles(victim["user"])
+
+        def promote():
+            doc = frappe.get_doc("HD Customer Member", row).as_dict()
+            save({**doc, "is_manager": 1})
+
+        def add():
+            frappe.new_doc(
+                "HD Customer Member",
+                parent=name,
+                parenttype="HD Customer",
+                parentfield="contacts",
+                contact_name=victim["contact"],
+                is_manager=1,
+            ).insert()
+
+        def remove():
+            frappe.delete_doc("HD Customer Member", row)
+
+        # Frappe itself refuses a row inserted on its own; the guard covers the rest
+        attempts = {
+            "promote": (promote, "change a customer's contacts"),
+            "add": (add, ""),
+            "remove": (remove, "change a customer's contacts"),
+        }
+        for label, (attempt, message) in attempts.items():
+            frappe.set_user(manager["user"])
+            try:
+                with self.subTest(label), self.assertRaisesRegex(
+                    frappe.PermissionError, message
+                ):
+                    attempt()
+            finally:
+                frappe.set_user("Administrator")
+
+        self.assertEqual(self.member_rows(name), before_rows)
+        self.assertEqual(user_roles(member["user"]), member_roles)
+        self.assertEqual(user_roles(victim["user"]), victim_roles)
+
     def test_customer_manager_still_edits_other_fields(self) -> None:
         customer, manager, _, _ = self.setup_portal_manager("MbrFields")
 
