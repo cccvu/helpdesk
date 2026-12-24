@@ -7,6 +7,7 @@ from frappe.core.api.user_invitation import invite_by_email
 from frappe.model.document import Document
 from frappe.utils import validate_email_address
 
+from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import delete_tickets_together
 from helpdesk.integrations.erpnext.utils import (
     cascade_rename,
     in_cascade,
@@ -17,7 +18,7 @@ from helpdesk.integrations.erpnext.utils import (
     sync_related_fields,
     validate_rename_conflict,
 )
-from helpdesk.utils import agent_only, get_customers, is_agent
+from helpdesk.utils import agent_only, get_customers, is_agent, is_agent_manager
 
 CUSTOMER_ROLES = ("HD Customer", "HD Customer Manager")
 
@@ -70,6 +71,29 @@ class HDCustomer(Document):
 
     def validate(self):
         self.validate_contacts()
+        self.validate_membership_change()
+
+    def validate_membership_change(self):
+        # membership grants portal roles, so a customer manager's own save may
+        # not change it; server code that sets ignore_permissions is trusted
+        if self.flags.ignore_permissions or is_agent_manager():
+            return
+        if self.membership_state(self) != self.membership_state(
+            self.get_doc_before_save()
+        ):
+            frappe.throw(
+                _("Only managers can change a customer's contacts"),
+                frappe.PermissionError,
+            )
+
+    @staticmethod
+    def membership_state(doc) -> tuple:
+        if not doc:
+            return (None, frozenset())
+        return (
+            doc.primary_contact or None,
+            frozenset((row.contact_name, bool(row.is_manager)) for row in doc.contacts),
+        )
 
     def validate_contacts(self):
         if not self.contacts:
@@ -433,8 +457,7 @@ class HDCustomer(Document):
 
     def delete_linked_tickets(self) -> None:
         tickets = frappe.get_all("HD Ticket", {"customer": self.name}, pluck="name")
-        for ticket in tickets:
-            frappe.delete_doc("HD Ticket", ticket, ignore_permissions=True)
+        delete_tickets_together(tickets, ignore_permissions=True)
 
     def unlink_linked_tickets(self) -> None:
         frappe.db.set_value("HD Ticket", {"customer": self.name}, "customer", None)

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 # Copyright (c) 2018, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, get_datetime
@@ -9,6 +11,7 @@ from helpdesk.consts import DEFAULT_SLA
 from helpdesk.test_utils import (
     SLA_PRIORITY_NAME,
     get_current_week_monday,
+    make_agent_manager,
     make_priority,
     make_sla,
     make_ticket,
@@ -27,6 +30,101 @@ class TestHDServiceLevelAgreement(FrappeTestCase):
         sla.reload()
         sla.priorities = [row for row in sla.priorities if row.priority != priority]
         sla.save()
+
+    def test_condition_errors_are_escaped(self):
+        sla = make_sla(f"Escaped SLA {frappe.generate_hash(length=6)}")
+        self.addCleanup(frappe.db.set_value, DOCTYPE, sla.name, "enabled", 0)
+        manager = make_agent_manager("sla.escape@manager.test")
+        self.addCleanup(frappe.set_user, "Administrator")
+        frappe.set_user(manager)
+        sla.reload()
+
+        sla.condition = 'doc["<b>x</b>"]'
+        with self.assertRaises(frappe.ValidationError) as refused:
+            sla.save()
+        self.assertIn("&lt;b&gt;", str(refused.exception))
+        self.assertNotIn("<b>", str(refused.exception))
+
+        sla.reload()
+        sla.condition_json = "<b>x</b>"
+        with self.assertRaises(frappe.ValidationError) as refused:
+            sla.save()
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", str(refused.exception))
+        self.assertNotIn("<b>", str(refused.exception))
+
+        sla.reload()
+        sla.condition = 'doc.priority == "High"'
+        sla.save()
+        self.assertEqual(
+            frappe.db.get_value(DOCTYPE, sla.name, "condition"), sla.condition
+        )
+
+    def test_condition_helpers_are_an_allowlist(self):
+        sla = make_sla(f"Helper SLA {frappe.generate_hash(length=6)}")
+        self.addCleanup(frappe.db.set_value, DOCTYPE, sla.name, "enabled", 0)
+
+        for condition in (
+            'frappe.utils.pdf_to_base64("x.pdf")',
+            'frappe.utils.get_user_info_for_avatar("Administrator")',
+        ):
+            with self.subTest(refused=condition):
+                sla.reload()
+                sla.condition = condition
+                with self.assertRaises(frappe.ValidationError):
+                    sla.save()
+
+        for condition in (
+            "frappe.utils.getdate(doc.creation)",
+            "frappe.utils.add_days(frappe.utils.nowdate(), 1)",
+            "frappe.utils.add_months(frappe.utils.today(), 1)",
+            "frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=1)",
+            "frappe.utils.date_diff(frappe.utils.today(), doc.creation) > 1",
+            "frappe.utils.time_diff_in_seconds(frappe.utils.now(), doc.creation)",
+        ):
+            with self.subTest(accepted=condition):
+                sla.reload()
+                sla.condition = condition
+                sla.save()
+
+    def test_raising_condition_does_not_stop_a_ticket(self):
+        suffix = frappe.generate_hash(length=6)
+        broken = make_sla(f"Broken SLA {suffix}", rank=1)
+        matching = make_sla(f"Next SLA {suffix}", 'doc.priority == "High"', rank=2)
+        for sla in (broken, matching):
+            self.addCleanup(frappe.db.set_value, DOCTYPE, sla.name, "enabled", 0)
+        # validate() refuses this condition, as for one stored before an upgrade
+        frappe.db.set_value(DOCTYPE, broken.name, "condition", "doc[doc.subject]")
+        frappe.clear_messages()
+        frappe.flags.mute_messages = False
+
+        ticket = make_ticket(subject=f"sentinel {suffix}", priority="High")
+
+        self.assertNotIn(ticket.sla, (None, broken.name))
+        self.assertEqual(frappe.get_message_log(), [])
+        self.assertFalse(frappe.flags.mute_messages)  # restored after each evaluation
+        logged = frappe.get_all(
+            "Error Log",
+            filters={"error": ["like", f"{broken.name}%"]},
+            fields=["method", "error"],
+        )
+        self.assertTrue(logged)  # one per evaluation, and a ticket is saved twice
+        for log in logged:
+            self.assertEqual(log.method, "SLA condition failed")
+            self.assertEqual(log.error, f"{broken.name}: KeyError")
+
+    def test_lost_transaction_in_a_condition_propagates(self):
+        from helpdesk.helpdesk.doctype.hd_service_level_agreement.utils import (
+            condition_matches,
+        )
+
+        sla = frappe._dict(name="Lost SLA", condition="True")
+        frappe.flags.mute_messages = False
+        for error in (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+            with self.subTest(error=error.__name__), patch.object(
+                frappe, "safe_eval", side_effect=error("lost")
+            ), self.assertRaises(error):
+                condition_matches(sla, {})
+            self.assertFalse(frappe.flags.mute_messages)
 
     def test_sla_creation(self):
         sla = make_sla("Test SLA")

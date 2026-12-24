@@ -339,6 +339,8 @@ def merge_ticket(source: str, target: str):
         frappe.throw(_("Target ticket does not exist"))
     if source == target:
         frappe.throw(_("Source and target ticket cannot be same"))
+    frappe.has_permission("HD Ticket", "write", doc=source, throw=True)
+    frappe.has_permission("HD Ticket", "write", doc=target, throw=True)
     # Both rows locked, in name order: a concurrent merge of either ticket waits and then
     # sees it merged, and two merges of the same pair in opposite directions can't deadlock.
     is_merged = {
@@ -489,7 +491,13 @@ def split_ticket(subject: str, communication_id: str):
         "Communication", communication_id, "creation"
     )
 
-    ticket_id = frappe.db.get_value("Communication", communication_id, "reference_name")
+    reference = frappe.db.get_value(
+        "Communication", communication_id, ["reference_doctype", "reference_name"]
+    )
+    if not reference or reference[0] != "HD Ticket":
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    ticket_id = reference[1]
+    frappe.has_permission("HD Ticket", "write", doc=ticket_id, throw=True)
     ticket_doc = frappe.get_doc("HD Ticket", ticket_id)
     new_ticket = duplicate_ticket(ticket_doc, subject)
 
@@ -561,6 +569,9 @@ def duplicate_ticket(ticket_doc, subject):
     from copy import deepcopy
 
     new_ticket = deepcopy(ticket_doc)
+    # insert doesn't honour no_copy (copy_doc does, but resets owner): a unique one would collide
+    for field in frappe.get_meta("HD Ticket").get("fields", {"no_copy": 1}):
+        new_ticket.set(field.fieldname, None)
     new_ticket.subject = subject
     new_ticket.status = "Open"
     new_ticket.ticket_split_from = ticket_doc.name

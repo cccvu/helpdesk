@@ -3,9 +3,9 @@ from typing import Literal
 import frappe
 from frappe import _
 from frappe.core.api.user_invitation import invite_by_email
-from frappe.desk.reportview import delete_bulk
 from frappe.utils import validate_phone_number_with_country_code
 
+from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import delete_tickets_together
 from helpdesk.utils import get_country_from_timezone, get_customers, is_agent_manager
 
 
@@ -40,19 +40,22 @@ def search_contacts(
 @frappe.whitelist()
 def delete_contact(name: str, delete_tickets: bool = False):
     frappe.has_permission("Contact", "delete", throw=True)
-    # delete_bulk reports refused deletes instead of raising, so check up
-    # front, before the tickets are unlinked
+    # refuse up front, before the tickets are unlinked
     if delete_tickets and not is_agent_manager():
         frappe.throw(_("Only managers can delete tickets."), frappe.PermissionError)
 
     tickets = frappe.get_list("HD Ticket", filters={"contact": name}, pluck="name")
     frappe.has_permission("HD Ticket", "write", throw=True)
+    if delete_tickets:
+        frappe.has_permission("HD Ticket", "delete", throw=True)
+        for ticket in tickets:
+            frappe.has_permission("HD Ticket", "delete", doc=ticket, throw=True)
     if len(tickets) > 0:
         frappe.db.set_value("HD Ticket", tickets, "contact", None)
 
     if delete_tickets:
-        frappe.has_permission("HD Ticket", "delete", throw=True)
-        delete_bulk("HD Ticket", tickets)
+        # no per-ticket commits: a failed delete rolls back the whole request
+        delete_tickets_together(tickets)
 
     unlink_from_customers(name)
 

@@ -1757,6 +1757,26 @@ def _build_in_clause(field: str, values: list[str]) -> str:
     return f"`tabHD Ticket`.{field} in ({_values})"
 
 
+def delete_tickets_together(
+    tickets: list[str], ignore_permissions: bool = False
+) -> None:
+    """Delete tickets that may link to each other (a merge or a split), once
+    the links between them are cleared; links from other tickets still block."""
+    if not tickets:
+        return
+    for field in frappe.get_meta("HD Ticket").get_link_fields():
+        if field.options != "HD Ticket":
+            continue
+        frappe.db.set_value(
+            "HD Ticket",
+            {"name": ("in", tickets), field.fieldname: ("in", tickets)},
+            field.fieldname,
+            None,
+        )
+    for ticket in tickets:
+        frappe.delete_doc("HD Ticket", ticket, ignore_permissions=ignore_permissions)
+
+
 def set_guest_ticket_creation_permission():
     doctype = "HD Ticket"
     add_permission(doctype, "Guest", 0)

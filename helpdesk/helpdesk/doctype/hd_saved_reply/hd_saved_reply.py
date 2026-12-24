@@ -47,6 +47,9 @@ ACTIONS: dict[str, dict] = {
     "Add Comment": {"kind": "comment"},
 }
 
+# What anyone the reply is shared with may do; create lets them duplicate it.
+SHARED_REPLY_PTYPES = ("read", "select", "print", "email", "export", "report", "create")
+
 
 class HDSavedReply(Document):
     def validate(self):
@@ -195,6 +198,11 @@ def has_permission(doc, ptype=None, user=None):
 
     if (stored.owner or "").lower() == user.lower():
         return True
+
+    # a shared reply goes out from every agent, so only its owner or a
+    # manager may change or delete it
+    if (ptype or "read") not in SHARED_REPLY_PTYPES:
+        return False
 
     is_team_restriction_applied = frappe.db.get_single_value(
         "HD Settings", "restrict_tickets_by_agent_group"

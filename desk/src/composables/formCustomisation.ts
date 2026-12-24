@@ -9,17 +9,26 @@ export async function setupCustomizations(doc, obj) {
   let onChangeFieldMap = {};
   if (Array.isArray(data._form_script)) {
     for (const script of data._form_script) {
-      const parsed = await parseScript(script, obj);
-      actions = actions.concat(parsed.actions);
-      if (parsed.onChange) {
-        parseOnChangeFn(onChangeFieldMap, parsed.onChange);
+      // One broken script must not stop the others or the form.
+      try {
+        const parsed = await parseScript(script, obj);
+        actions = actions.concat(parsed.actions);
+        if (parsed.onChange) {
+          parseOnChangeFn(onChangeFieldMap, parsed.onChange);
+        }
+      } catch (e) {
+        console.error("Form script failed:", e);
       }
     }
   } else {
-    const parsed = await parseScript(data._form_script, obj);
-    actions = parsed.actions;
-    if (parsed.onChange) {
-      parseOnChangeFn(onChangeFieldMap, parsed.onChange);
+    try {
+      const parsed = await parseScript(data._form_script, obj);
+      actions = parsed.actions;
+      if (parsed.onChange) {
+        parseOnChangeFn(onChangeFieldMap, parsed.onChange);
+      }
+    } catch (e) {
+      console.error("Form script failed:", e);
     }
   }
   data._customActions = actions;

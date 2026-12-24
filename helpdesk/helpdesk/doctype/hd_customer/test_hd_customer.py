@@ -1,6 +1,8 @@
 # Copyright (c) 2022, Frappe Technologies and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -19,7 +21,9 @@ from helpdesk.test_utils import (
     make_agent,
     make_agent_manager,
     make_ticket,
+    set_value_as,
     update_role_in_customer,
+    user_roles,
 )
 
 
@@ -399,6 +403,51 @@ class TestHDCustomer(FrappeTestCase):
             self.assertFalse(frappe.db.exists("HD Customer", customer.name))
             self.assertFalse(frappe.db.exists("HD Ticket", ticket.name))
 
+    def test_delete_customer_deletes_its_merged_tickets(self) -> None:
+        from helpdesk.api.customer import delete_customer
+
+        contact, customer, newer, _ = self.setup_customer_for_delete(
+            "Test Customer Merged", "delete-customer-merged@example.com"
+        )
+        older = make_ticket(customer=customer.name, contact=contact["contact"])
+        frappe.db.set_value("HD Ticket", older.name, "merged_with", newer.name)
+        frappe.db.set_value("HD Ticket", newer.name, "ticket_split_from", older.name)
+
+        delete_customer(customer.name, delete_tickets=True)
+
+        self.assertFalse(frappe.db.exists("HD Customer", customer.name))
+        self.assertFalse(frappe.db.exists("HD Ticket", older.name))
+        self.assertFalse(frappe.db.exists("HD Ticket", newer.name))
+
+    def test_delete_customer_changes_nothing_when_a_ticket_stays(self) -> None:
+        from helpdesk.api.customer import delete_customer
+
+        contact, customer, ticket, invitation = self.setup_customer_for_delete(
+            "Test Customer Atomic", "delete-customer-atomic@example.com"
+        )
+        other = make_ticket(customer=customer.name, contact=contact["contact"])
+        # a ticket outside the customer's links to one of its tickets
+        outside = make_ticket()
+        frappe.db.set_value("HD Ticket", outside.name, "merged_with", ticket.name)
+
+        frappe.db.savepoint("delete_customer")
+        with patch.object(frappe.db, "commit") as commit:
+            with self.assertRaises(frappe.LinkExistsError):
+                delete_customer(customer.name, delete_tickets=True)
+        # what the request handler does with the failed request
+        frappe.db.rollback(save_point="delete_customer")
+
+        commit.assert_not_called()
+        self.assertTrue(frappe.db.exists("HD Customer", customer.name))
+        for name in (ticket.name, other.name):
+            self.assertEqual(
+                frappe.db.get_value("HD Ticket", name, "customer"), customer.name
+            )
+        self.assertEqual(
+            frappe.db.get_value("User Invitation", invitation.name, "customer"),
+            customer.name,
+        )
+
     def setup_customer_for_delete(self, customer_name: str, email: str):
         for inv in frappe.db.get_all("User Invitation", {"email": email}, pluck="name"):
             frappe.delete_doc("User Invitation", inv, force=True)
@@ -516,6 +565,147 @@ class TestHDCustomer(FrappeTestCase):
 
         with self.assertRaises(frappe.ValidationError):
             customer.save()
+
+    def setup_portal_manager(self, prefix: str):
+        customer = create_customer(f"{prefix} Customer")
+        manager = create_contact(
+            f"{prefix}Manager", f"{prefix.lower()}-mgr@example.com"
+        )
+        member = create_contact(f"{prefix}Member", f"{prefix.lower()}-mbr@example.com")
+        victim = create_contact(f"{prefix}Victim", f"{prefix.lower()}-vic@example.com")
+        add_contact_in_customer(customer, manager["contact"], is_manager=True)
+        add_contact_in_customer(customer, member["contact"], is_manager=False)
+        return customer, manager, member, victim
+
+    def member_rows(self, customer: str) -> set:
+        rows = frappe.get_all(
+            "HD Customer Member",
+            filters={"parent": customer, "parenttype": "HD Customer"},
+            fields=["contact_name", "is_manager"],
+        )
+        return {(r.contact_name, bool(r.is_manager)) for r in rows}
+
+    def test_customer_manager_cannot_change_membership_by_save(self) -> None:
+        customer, manager, member, victim = self.setup_portal_manager("MbrGuard")
+        name = customer.name
+        rows = [
+            {"contact_name": manager["contact"], "is_manager": 1},
+            {"contact_name": member["contact"], "is_manager": 0},
+        ]
+        before_rows = self.member_rows(name)
+        victim_roles = user_roles(victim["user"])
+        member_roles = user_roles(member["user"])
+
+        attempts = {
+            "add a contact": {
+                "contacts": [
+                    *rows,
+                    {"contact_name": victim["contact"], "is_manager": 1},
+                ]
+            },
+            "promote a member": {
+                "contacts": [rows[0], {**rows[1], "is_manager": 1}],
+            },
+            "remove a member": {"contacts": [rows[0]]},
+            "set the primary": {"primary_contact": member["contact"]},
+        }
+        for label, values in attempts.items():
+            with self.subTest(label), self.assertRaisesRegex(
+                frappe.PermissionError, "change a customer's contacts"
+            ):
+                set_value_as(manager["user"], "HD Customer", name, values)
+
+        self.assertEqual(self.member_rows(name), before_rows)
+        self.assertFalse(frappe.db.get_value("HD Customer", name, "primary_contact"))
+        self.assertEqual(user_roles(victim["user"]), victim_roles)
+        self.assertEqual(user_roles(member["user"]), member_roles)
+
+    def test_customer_manager_cannot_change_a_member_row_directly(self) -> None:
+        from frappe.client import save
+
+        customer, manager, member, victim = self.setup_portal_manager("MbrRow")
+        name = customer.name
+        row = frappe.get_all(
+            "HD Customer Member",
+            filters={"parent": name, "contact_name": member["contact"]},
+            pluck="name",
+        )[0]
+        before_rows = self.member_rows(name)
+        member_roles = user_roles(member["user"])
+        victim_roles = user_roles(victim["user"])
+
+        def promote():
+            doc = frappe.get_doc("HD Customer Member", row).as_dict()
+            save({**doc, "is_manager": 1})
+
+        def add():
+            frappe.new_doc(
+                "HD Customer Member",
+                parent=name,
+                parenttype="HD Customer",
+                parentfield="contacts",
+                contact_name=victim["contact"],
+                is_manager=1,
+            ).insert()
+
+        def remove():
+            frappe.delete_doc("HD Customer Member", row)
+
+        # Frappe itself refuses a row inserted on its own; the guard covers the rest
+        attempts = {
+            "promote": (promote, "change a customer's contacts"),
+            "add": (add, ""),
+            "remove": (remove, "change a customer's contacts"),
+        }
+        for label, (attempt, message) in attempts.items():
+            frappe.set_user(manager["user"])
+            try:
+                with self.subTest(label), self.assertRaisesRegex(
+                    frappe.PermissionError, message
+                ):
+                    attempt()
+            finally:
+                frappe.set_user("Administrator")
+
+        self.assertEqual(self.member_rows(name), before_rows)
+        self.assertEqual(user_roles(member["user"]), member_roles)
+        self.assertEqual(user_roles(victim["user"]), victim_roles)
+
+    def test_customer_manager_still_edits_other_fields(self) -> None:
+        customer, manager, _, _ = self.setup_portal_manager("MbrFields")
+
+        set_value_as(
+            manager["user"], "HD Customer", customer.name, {"domain": "example.org"}
+        )
+
+        self.assertEqual(
+            frappe.db.get_value("HD Customer", customer.name, "domain"), "example.org"
+        )
+
+    def test_agent_manager_changes_membership_by_save(self) -> None:
+        customer, _, member, victim = self.setup_portal_manager("MbrAgentMgr")
+        agent_manager = make_agent_manager("mbr-agent-manager@example.com")
+        doc = frappe.get_doc("HD Customer", customer.name)
+        rows = [
+            {"contact_name": r.contact_name, "is_manager": r.is_manager}
+            for r in doc.contacts
+        ]
+
+        set_value_as(
+            agent_manager,
+            "HD Customer",
+            customer.name,
+            {
+                "contacts": [*rows, {"contact_name": victim["contact"]}],
+                "primary_contact": member["contact"],
+            },
+        )
+
+        self.assertIn((victim["contact"], False), self.member_rows(customer.name))
+        self.assertEqual(
+            frappe.db.get_value("HD Customer", customer.name, "primary_contact"),
+            member["contact"],
+        )
 
 
 def cleanup_customer_and_contact(customer_name: str, email: str) -> None:

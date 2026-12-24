@@ -83,12 +83,24 @@ class HDTicketComment(HasMentions, Document):
         capture_event(telemetry_event)
 
 
+def readable_comment_ticket(comment: str) -> str:
+    """The ticket of a comment the user may read, which needs read on both the
+    comment (a requester has none on notes) and its ticket. One refusal for a
+    missing comment and an unreadable one, so names can't be probed."""
+    ticket = frappe.db.get_value("HD Ticket Comment", comment, "reference_ticket")
+    if (
+        not ticket
+        or not frappe.db.exists("HD Ticket", ticket)
+        or not frappe.has_permission("HD Ticket", "read", doc=ticket)
+        or not frappe.has_permission("HD Ticket Comment", "read", doc=comment)
+    ):
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    return ticket
+
+
 @frappe.whitelist()
 def toggle_reaction(comment: str, emoji: str):
-    # frappe.has_permission(doctype, perm, user=user, doc=doc, parent_doctype=parent)
-    # frappe.has_permission("Email Account", "create", throw=True)
-    ticket = frappe.get_value("HD Ticket Comment", comment, "reference_ticket")
-    frappe.has_permission("HD Ticket", "read", ticket, throw=True)
+    ticket = readable_comment_ticket(comment)
     frappe.has_permission("HD Ticket", "write", ticket, throw=True)
 
     if not frappe.db.get_single_value("HD Settings", "enable_comment_reactions"):
@@ -98,9 +110,6 @@ def toggle_reaction(comment: str, emoji: str):
         frappe.throw(
             f"Invalid emoji. Only preset emojis are allowed: {', '.join(PRESET_EMOJIS)}"
         )
-
-    if not frappe.db.exists("HD Ticket Comment", comment):
-        frappe.throw(_("Comment not found"))
 
     user = frappe.session.user
     doc = frappe.get_doc("HD Ticket Comment", comment)
@@ -144,9 +153,7 @@ def get_reactions(comment: str):
     if not frappe.db.get_single_value("HD Settings", "enable_comment_reactions"):
         return []
 
-    if not frappe.db.exists("HD Ticket Comment", comment):
-        frappe.throw(_("Comment not found"))
-
+    readable_comment_ticket(comment)
     doc = frappe.get_doc("HD Ticket Comment", comment)
     current_user = frappe.session.user
 
@@ -228,7 +235,8 @@ def get_preset_emojis():
 
 
 def has_permission(doc, ptype="read", user=None):
-    """Only a comment's author or a manager changes, deletes or shares it.
+    """Only a comment's author or a manager changes or deletes it. Agents hold
+    no share right on comments (role permissions); System Managers keep it.
 
     Judged by the stored comment's author, so a save can't change what is
     checked. A comment that isn't stored yet (a new one, or an upload to an

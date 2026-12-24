@@ -1,6 +1,8 @@
 # Copyright (c) 2022, Frappe Technologies and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -87,6 +89,53 @@ class TestDeleteContact(FrappeTestCase):
         self.assertTrue(frappe.db.exists("Contact", contact["contact"]))
         self.assertEqual(
             frappe.db.get_value("HD Ticket", ticket.name, "contact"),
+            contact["contact"],
+        )
+
+    def test_delete_contact_deletes_its_merged_tickets(self) -> None:
+        contact, _, newer, _ = self.setup_contact_for_delete(
+            "Test Contact Merged", "delete-contact-merged@example.com"
+        )
+        older = make_ticket(customer=newer.customer, contact=contact["contact"])
+        frappe.db.set_value("HD Ticket", older.name, "merged_with", newer.name)
+        frappe.db.set_value("HD Ticket", newer.name, "ticket_split_from", older.name)
+
+        delete_contact(contact["contact"], delete_tickets=True)
+
+        self.assertFalse(frappe.db.exists("Contact", contact["contact"]))
+        self.assertFalse(frappe.db.exists("HD Ticket", older.name))
+        self.assertFalse(frappe.db.exists("HD Ticket", newer.name))
+
+    def test_delete_contact_changes_nothing_when_a_ticket_stays(self) -> None:
+        contact, customer, ticket, invitation = self.setup_contact_for_delete(
+            "Test Contact Atomic", "delete-contact-atomic@example.com"
+        )
+        other = make_ticket(customer=customer.name, contact=contact["contact"])
+        # a ticket outside the contact's links to one of its tickets
+        outside = make_ticket()
+        frappe.db.set_value("HD Ticket", outside.name, "merged_with", ticket.name)
+
+        frappe.db.savepoint("delete_contact")
+        with patch.object(frappe.db, "commit") as commit:
+            with self.assertRaises(frappe.LinkExistsError):
+                delete_contact(contact["contact"], delete_tickets=True)
+        # what the request handler does with the failed request
+        frappe.db.rollback(save_point="delete_contact")
+
+        commit.assert_not_called()
+        self.assertTrue(frappe.db.exists("Contact", contact["contact"]))
+        for name in (ticket.name, other.name):
+            self.assertEqual(
+                frappe.db.get_value("HD Ticket", name, "contact"), contact["contact"]
+            )
+        self.assertTrue(
+            frappe.db.exists(
+                "HD Customer Member",
+                {"parent": customer.name, "contact_name": contact["contact"]},
+            )
+        )
+        self.assertEqual(
+            frappe.db.get_value("User Invitation", invitation.name, "contact"),
             contact["contact"],
         )
 

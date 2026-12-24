@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import (
     add_to_date,
     cint,
+    escape_html,
     get_datetime,
     get_weekdays,
     getdate,
@@ -165,14 +166,14 @@ class HDServiceLevelAgreement(Document):
             except Exception as e:
                 frappe.throw(
                     _("The assignment condition '{0}' is invalid: {1}").format(
-                        self.condition, str(e)
+                        escape_html(self.condition), escape_html(str(e))
                     )
                 )
 
         if self.condition_json and not is_json_valid(self.condition_json):
             frappe.throw(
                 _("The assignment condition json '{0}' is invalid: {1}").format(
-                    self.condition_json,
+                    escape_html(self.condition_json),
                     "Condition format should be like this e.g [['status','==','open']], it's recommended to use portal view to create conditions.",
                 )
             )

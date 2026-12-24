@@ -19,12 +19,14 @@ from helpdesk.helpdesk.doctype.hd_ticket_comment.hd_ticket_comment import (
 from helpdesk.mixins.mentions import HasMentions
 from helpdesk.test_utils import (
     create_agent,
+    create_contact,
     delete_doc_as,
     insert_as,
     insert_as_data_import,
     make_agent,
     make_agent_manager,
     make_mention_html,
+    make_team,
     make_ticket,
     set_value_as,
     share_doc_as,
@@ -411,8 +413,8 @@ class TestHDTicketComment(FrappeTestCase):
 
 
 class TestHDTicketCommentRights(FrappeTestCase):
-    """Only a comment's author or a manager changes, deletes or shares it, and
-    a comment's author is the user who posted it."""
+    """Only a comment's author or a manager changes or deletes it, no agent
+    shares it, and a comment's author is the user who posted it."""
 
     def setUp(self):
         frappe.set_user("Administrator")
@@ -475,6 +477,20 @@ class TestHDTicketCommentRights(FrappeTestCase):
             share_doc_as(
                 self.other, "HD Ticket Comment", self.note, self.other, write=1
             )
+        self.assertFalse(
+            frappe.db.exists(
+                "DocShare",
+                {"share_doctype": "HD Ticket Comment", "share_name": self.note},
+            )
+        )
+
+    def test_author_and_agent_manager_cannot_share_note(self):
+        for user in (self.author, self.manager):
+            with self.subTest(user=user):
+                with self.assertRaises(frappe.PermissionError):
+                    share_doc_as(
+                        user, "HD Ticket Comment", self.note, self.other, write=1
+                    )
         self.assertFalse(
             frappe.db.exists(
                 "DocShare",
@@ -654,3 +670,91 @@ class TestHDTicketCommentRights(FrappeTestCase):
         self.assertIsNone(self.stored().commented_by)
         with self.assertRaises(frappe.PermissionError):
             set_value_as(self.author, "HD Ticket Comment", self.note, {"content": "A"})
+
+
+class TestCommentReactionsNeedTicketRead(FrappeTestCase):
+    """Reactions are read only by users who may read the comment's ticket."""
+
+    @classmethod
+    def tearDownClass(cls):
+        # a ticket insert may send mail, which commits: restore the settings explicitly
+        frappe.db.rollback()
+        frappe.db.set_single_value(
+            "HD Settings",
+            {"enable_comment_reactions": 0, "restrict_tickets_by_agent_group": 0},
+        )
+        frappe.db.commit()
+        super().tearDownClass()
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.member = make_agent("reactions_read_member@example.com")
+        self.outsider = make_agent("reactions_read_outsider@example.com")
+        make_team("Reactions Read In", members=[self.member])
+        make_team("Reactions Read Out", members=[self.outsider])
+        frappe.db.set_single_value(
+            "HD Settings",
+            {"enable_comment_reactions": 1, "restrict_tickets_by_agent_group": 1},
+        )
+        self.addCleanup(
+            frappe.db.set_single_value,
+            "HD Settings",
+            {"enable_comment_reactions": 0, "restrict_tickets_by_agent_group": 0},
+        )
+        ticket = make_ticket(
+            agent_group="Reactions Read In",
+            raised_by="reactions_read_requester@example.com",
+        )
+        self.ticket = ticket.name
+        comment = frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": ticket.name,
+                "content": "<p>Note</p>",
+                "commented_by": self.member,
+            }
+        )
+        comment.append("reactions", {"emoji": PRESET_EMOJIS[0], "user": self.member})
+        self.comment = comment.insert(ignore_permissions=True).name
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def refusal(self, name: str) -> str:
+        frappe.set_user(self.outsider)
+        try:
+            with self.assertRaises(frappe.PermissionError) as refused:
+                get_reactions(name)
+        finally:
+            frappe.set_user("Administrator")
+        return str(refused.exception)
+
+    def test_outsider_gets_one_refusal_for_existing_and_missing_comments(self):
+        self.assertEqual(self.refusal(self.comment), self.refusal("no-such-comment"))
+
+    def test_reader_of_the_ticket_gets_reactions(self):
+        frappe.set_user(self.member)
+        reactions = get_reactions(self.comment)
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            [(r["emoji"], r["count"]) for r in reactions], [(PRESET_EMOJIS[0], 1)]
+        )
+
+    def test_requester_of_the_ticket_gets_no_reactions(self):
+        requester = create_contact(
+            "ReactionsRequester", "reactions_read_requester@example.com"
+        )["user"]
+        self.assertTrue(
+            frappe.has_permission("HD Ticket", "read", doc=self.ticket, user=requester)
+        )
+        frappe.set_user(requester)
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                get_reactions(self.comment)
+            with self.assertRaises(frappe.PermissionError):
+                toggle_reaction(self.comment, PRESET_EMOJIS[1])
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(
+            len(frappe.get_doc("HD Ticket Comment", self.comment).reactions), 1
+        )

@@ -33,6 +33,7 @@
                 class="w-full"
                 variant="ghost"
                 trigger="button"
+                :disabled="disabled"
                 :model-value="row.action_type"
                 :options="typeOptions(row)"
                 :placeholder="__('Select action')"
@@ -46,12 +47,14 @@
                 :type="row.action_type"
                 :model-value="row.value"
                 :options="valueOptions(row.action_type)"
+                :disabled="disabled"
                 @update:model-value="row.value = $event"
                 @search="search(row.action_type, $event)"
               />
             </div>
             <div class="flex min-h-8 items-center justify-end">
               <Dropdown
+                v-if="!disabled"
                 placement="right"
                 :options="[
                   {
@@ -74,14 +77,16 @@
       </template>
       <div v-else class="p-4 text-center text-ink-gray-5">
         {{
-          __(
-            "No actions yet. Add one to update the ticket when this reply is sent"
-          )
+          disabled
+            ? __("No actions")
+            : __(
+                "No actions yet. Add one to update the ticket when this reply is sent"
+              )
         }}
       </div>
     </div>
     <div class="mt-2.5 flex items-center justify-between">
-      <Dropdown align="start" :options="addOptions">
+      <Dropdown v-if="!disabled" align="start" :options="addOptions">
         <Button
           variant="subtle"
           icon-left="lucide-plus"
@@ -118,6 +123,7 @@ type ActionRow = {
 
 defineProps<{
   error?: string;
+  disabled?: boolean;
 }>();
 
 const actions = defineModel<SavedReplyAction[]>({ required: true });

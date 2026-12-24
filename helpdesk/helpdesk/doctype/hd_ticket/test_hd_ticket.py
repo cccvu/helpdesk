@@ -3460,6 +3460,158 @@ class TestMergeKeepsCustomFlags(FrappeTestCase):
         self.assertFalse(frappe.db.get_value("HD Ticket", merged.name, MERGE_FLAG))
 
 
+class TestMergeAndSplitNeedWriteOnTheTickets(FrappeTestCase):
+    """With tickets restricted to teams, an agent merges and splits only
+    tickets they may change."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # an earlier class's rolled-back teams can leave their rules cached
+        clear_doctype_map("Assignment Rule", "HD Ticket")
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.member = make_agent("merge_rights_member@example.com")
+        self.outsider = make_agent("merge_rights_outsider@example.com")
+        make_team("Merge Rights In", members=[self.member])
+        make_team("Merge Rights Out", members=[self.outsider])
+        frappe.db.set_single_value("HD Settings", "restrict_tickets_by_agent_group", 1)
+        self.addCleanup(
+            frappe.db.set_single_value,
+            "HD Settings",
+            "restrict_tickets_by_agent_group",
+            0,
+        )
+        requester = create_user("merge_rights_requester@example.com").name
+        self.theirs = make_ticket(agent_group="Merge Rights In", raised_by=requester)
+        self.other = make_ticket(agent_group="Merge Rights In", raised_by=requester)
+        self.own = make_ticket(agent_group="Merge Rights Out", raised_by=requester)
+        self.theirs, self.other, self.own = (
+            t.name for t in (self.theirs, self.other, self.own)
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        # sending the merge or split notice commits, so a rollback alone would leave this on
+        frappe.db.rollback()
+        frappe.db.set_single_value("HD Settings", "restrict_tickets_by_agent_group", 0)
+        frappe.db.commit()
+        super().tearDownClass()
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def first_communication(self, ticket: str) -> str:
+        return frappe.get_all(
+            "Communication",
+            filters={"reference_doctype": "HD Ticket", "reference_name": ticket},
+            pluck="name",
+        )[0]
+
+    def test_outsider_cannot_merge_from_or_into_a_ticket(self):
+        frappe.set_user(self.outsider)
+        for source, target in ((self.theirs, self.own), (self.own, self.theirs)):
+            with self.subTest(source=source, target=target):
+                with self.assertRaises(frappe.PermissionError):
+                    merge_ticket(source=source, target=target)
+        frappe.set_user("Administrator")
+        for ticket in (self.theirs, self.own):
+            self.assertFalse(frappe.db.get_value("HD Ticket", ticket, "is_merged"))
+
+    def test_member_merges(self):
+        frappe.set_user(self.member)
+        merge_ticket(source=self.theirs, target=self.other)
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.theirs, "merged_with"), self.other
+        )
+
+    def test_outsider_cannot_split(self):
+        communication = self.first_communication(self.theirs)
+        frappe.set_user(self.outsider)
+        with self.assertRaises(frappe.PermissionError):
+            split_ticket(subject="Split", communication_id=communication)
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            frappe.db.get_value("Communication", communication, "reference_name"),
+            self.theirs,
+        )
+
+    def test_member_splits(self):
+        communication = self.first_communication(self.theirs)
+        frappe.set_user(self.member)
+        split = split_ticket(subject="Split", communication_id=communication)
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", split, "ticket_split_from"), self.theirs
+        )
+
+    def test_split_needs_a_ticket_communication(self):
+        todo = frappe.get_doc({"doctype": "ToDo", "description": "x"}).insert(
+            ignore_permissions=True
+        )
+        elsewhere = frappe.get_doc(
+            {
+                "doctype": "Communication",
+                "communication_type": "Communication",
+                "subject": "Not on a ticket",
+                "content": "x",
+                "reference_doctype": "ToDo",
+                "reference_name": todo.name,
+            }
+        ).insert(ignore_permissions=True)
+        frappe.set_user(self.member)
+        for name in (elsewhere.name, "no-such-communication"):
+            with self.subTest(name=name):
+                with self.assertRaises(frappe.PermissionError):
+                    split_ticket(subject="Split", communication_id=name)
+
+
+SPLIT_KEY = "test_split_key"
+
+
+class TestSplitClearsNoCopyFields(FrappeTestCase):
+    """A split ticket starts without the source's no_copy values."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Adding a column is DDL, which commits: do it once for the class.
+        create_custom_field(
+            "HD Ticket",
+            {
+                "fieldname": SPLIT_KEY,
+                "label": "Test Split Key",
+                "fieldtype": "Data",
+                "unique": 1,
+                "no_copy": 1,
+            },
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        frappe.delete_doc("Custom Field", f"HD Ticket-{SPLIT_KEY}", force=True)
+        frappe.db.commit()
+        super().tearDownClass()
+
+    def test_split_of_a_ticket_with_a_unique_no_copy_value(self):
+        ticket = make_ticket(description="Keyed source", **{SPLIT_KEY: "key-1"})
+        communication = frappe.get_all(
+            "Communication",
+            filters={"reference_doctype": "HD Ticket", "reference_name": ticket.name},
+            pluck="name",
+        )[0]
+
+        split = split_ticket(subject="Split", communication_id=communication)
+
+        self.assertFalse(frappe.db.get_value("HD Ticket", split, SPLIT_KEY))
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, SPLIT_KEY), "key-1"
+        )
+
+
 class TestTicketDeleteRights(FrappeTestCase):
     """Only Agent Managers, System Managers and Administrator delete tickets,
     whatever the DocPerms or Custom DocPerms grant the Agent role."""

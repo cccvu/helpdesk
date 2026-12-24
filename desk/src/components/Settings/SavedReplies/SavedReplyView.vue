@@ -19,6 +19,7 @@
           "
         />
         <Button
+          v-if="canEdit"
           :label="__('Save')"
           variant="solid"
           theme="gray"
@@ -41,12 +42,20 @@
         <LoadingIndicator class="w-4" />
       </div>
       <div v-else class="flex flex-col gap-5">
+        <p v-if="!canEdit" class="text-p-sm text-ink-gray-6">
+          {{
+            __(
+              "Only the owner or an agent manager can change this saved reply. To make your own copy, duplicate it from the saved replies list."
+            )
+          }}
+        </p>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div class="space-y-1.5">
             <FormControl
               :label="__('Name')"
               type="text"
               v-model="savedReplyData.title"
+              :disabled="!canEdit"
               required
               maxLength="50"
               @change="validateData('title')"
@@ -58,6 +67,7 @@
               label="Scope"
               v-model="savedReplyData.scope"
               :options="scopeDropdownOptions"
+              :disabled="!canEdit"
               required
               class="w-full"
             >
@@ -77,6 +87,7 @@
             :options="teamsList"
             v-model="savedReplyData.teams"
             :placeholder="__('Select teams')"
+            :disabled="!canEdit"
             @update:modelValue="validateData('teams')"
             class="w-full"
           />
@@ -94,6 +105,7 @@
           </div>
           <PreviewDialog v-model="previewDialog" />
           <CompactEditor
+            v-if="canEdit"
             ref="content"
             v-model="savedReplyData.message"
             :extensions="[FieldAutocomplete]"
@@ -104,11 +116,24 @@
             "
             @update:modelValue="validateData('message')"
           />
+          <Editor
+            v-else
+            :model-value="savedReplyData.message"
+            :extensions="readOnlyExtensions"
+            :editable="false"
+          >
+            <template #default>
+              <EditorContent
+                class="!prose-sm max-w-full overflow-auto min-h-[180px] max-h-80 py-1.5 px-3 rounded border border-[--surface-gray-2] bg-surface-gray-2 text-ink-gray-8"
+              />
+            </template>
+          </Editor>
           <ErrorMessage class="text-p-sm" :message="errors.message" />
         </div>
         <ActionsEditor
           v-model="savedReplyData.actions"
           :error="errors.actions"
+          :disabled="!canEdit"
         />
       </div>
     </template>
@@ -126,6 +151,7 @@
 import CompactEditor from "@/components/CompactEditor.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import DocumentationButton from "@/components/DocumentationButton.vue";
+import { buildEditorExtensions } from "@/components/editor/config";
 import { useAuthStore } from "@/stores/auth";
 import { useConfigStore } from "@/stores/config";
 import { __ } from "@/translation";
@@ -141,6 +167,7 @@ import {
   Select,
   toast,
 } from "frappe-ui";
+import { Editor, EditorContent } from "frappe-ui/editor";
 import { storeToRefs } from "pinia";
 import UnsavedBadge from "@/components/UnsavedBadge.vue";
 import { computed, inject, onUnmounted, ref, watch } from "vue";
@@ -154,6 +181,7 @@ import { disableSettingModalOutsideClick } from "../settingsModal";
 import ActionsEditor from "./components/ActionsEditor.vue";
 import { actionNeedsValue, isActionValueEmpty } from "./components/actionTypes";
 import PreviewDialog from "./components/PreviewDialog.vue";
+import { useCanEditSavedReply } from "./useCanEditSavedReply";
 
 const showConfirmDialog = ref({
   show: false,
@@ -172,6 +200,8 @@ const previewDialog = ref({
   preview: null,
 });
 const content = ref();
+const readOnlyExtensions = buildEditorExtensions();
+const canEditSavedReply = useCanEditSavedReply();
 
 const { teamRestrictionApplied, disableGlobalScopeForSavedReplies } =
   storeToRefs(useConfigStore());
@@ -239,6 +269,15 @@ const getSavedReplyData = createResource({
   },
 });
 
+// A stored reply stays read-only until it has loaded and its owner is known.
+// A reply created in this view is the user's own, also once it is saved.
+const openedNew = !savedRepliesActiveScreen.value.data?.name;
+const canEdit = computed(() =>
+  getSavedReplyData.data
+    ? canEditSavedReply(getSavedReplyData.data.owner)
+    : openedNew
+);
+
 const getTeamsListResource = createListResource({
   doctype: "HD Team",
   auto: true,
@@ -257,6 +296,13 @@ const getTeamsListResource = createListResource({
 });
 
 const teamsList = computed(() => {
+  // Read-only shows every team on the reply, not just the viewer's own
+  if (!canEdit.value) {
+    return savedReplyData.value.teams.map((team: string) => ({
+      value: team,
+      label: team,
+    }));
+  }
   if (!isAdmin.value && teamRestrictionApplied.value) {
     return (
       userTeams.value?.map((team: string) => ({

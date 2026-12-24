@@ -9,6 +9,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.realtime import get_website_room
+from frappe.utils import strip_html
 from frappe.utils.jinja import validate_template
 
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
@@ -16,12 +17,29 @@ from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
     set_guest_ticket_creation_permission,
 )
 
+# Longest brand name stored; it also becomes the site name in emails.
+BRAND_NAME_MAX_LENGTH = 140
+
+
+def clean_brand_name(brand_name: str | None) -> str:
+    """Plain text of the brand name: tags removed, then any remaining angle
+    brackets, trimmed and capped at BRAND_NAME_MAX_LENGTH characters."""
+    text = strip_html(brand_name or "")
+    text = text.replace("<", "").replace(">", "").strip()
+    return text[:BRAND_NAME_MAX_LENGTH].strip()
+
 
 class HDSettings(Document):
     def validate(self):
+        self.clean_brand()
         self.validate_auto_close_days()
         self.validate_email_contents()
         self.validate_send_feedback_when_ticket_closed()
+
+    def clean_brand(self):
+        # Emails put the brand name into HTML as it is.
+        if self.brand_name:
+            self.brand_name = clean_brand_name(self.brand_name)
 
     def validate_auto_close_days(self):
         if self.auto_close_tickets and self.auto_close_after_days <= 0:

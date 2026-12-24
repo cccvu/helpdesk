@@ -47,9 +47,29 @@ def get_sla(ticket: Document) -> frappe._dict | None:
         if not sla.condition:
             continue  # a blank condition is not a false positive
         context = context or get_context(ticket)  # serialises the ticket, build once
-        if frappe.safe_eval(sla.condition, None, context):
+        if condition_matches(sla, context):
             return sla
     return None
+
+
+def condition_matches(sla: frappe._dict, context: dict) -> bool:
+    """A condition that raises doesn't match, so it can't stop a ticket."""
+    mute_messages = frappe.flags.mute_messages
+    frappe.flags.mute_messages = True  # a helper's error isn't for the requester
+    try:
+        return bool(frappe.safe_eval(sla.condition, None, context))
+    except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+        # the transaction is lost; let the caller retry the whole request
+        raise
+    except Exception as e:
+        # the exception's text can quote ticket values, so only its type is logged
+        frappe.log_error(
+            title="SLA condition failed",
+            message=f"{sla.name}: {type(e).__name__}",
+        )
+        return False
+    finally:
+        frappe.flags.mute_messages = mute_messages
 
 
 def convert_to_seconds(time):

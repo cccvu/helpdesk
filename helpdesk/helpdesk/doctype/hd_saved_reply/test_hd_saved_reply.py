@@ -6,7 +6,13 @@ from frappe.client import get as client_get
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply import has_permission
-from helpdesk.test_utils import insert_as, make_team, rename_doc_as, set_value_as
+from helpdesk.test_utils import (
+    delete_doc_as,
+    insert_as,
+    make_team,
+    rename_doc_as,
+    set_value_as,
+)
 
 # Test user emails
 AGENT1 = "saved_reply_agent1@test.com"
@@ -655,12 +661,38 @@ class TestHDSavedReply(FrappeTestCase):
         frappe.set_user(AGENT1)
         self.assertTrue(frappe.has_permission("HD Saved Reply", "write", doc=reply))
 
-    def test_non_owner_can_edit_global_reply(self):
+    def test_non_owner_cannot_edit_or_delete_shared_reply(self):
+        replies = {
+            "global": make_saved_reply(
+                "Agent1 Global", "Original", scope="Global", owner=AGENT1
+            ),
+            "team": make_saved_reply(
+                "Agent1 Team", "Original", scope="Team", teams=[TEAM_A], owner=AGENT1
+            ),
+        }
+        for scope, reply in replies.items():
+            with self.subTest(scope=scope):
+                self.assertTrue(has_permission(reply, "read", AGENT2))
+                for ptype in ("write", "delete", "share"):
+                    self.assertFalse(has_permission(reply, ptype, AGENT2))
+                with self.assertRaises(frappe.PermissionError):
+                    set_value_as(
+                        AGENT2, "HD Saved Reply", reply.name, {"message": "Edited"}
+                    )
+                with self.assertRaises(frappe.PermissionError):
+                    delete_doc_as(AGENT2, "HD Saved Reply", reply.name)
+                self.assertEqual(self.stored(reply.name).message, "Original")
+
+    def test_owner_and_manager_edit_shared_reply(self):
         reply = make_saved_reply(
-            "Agent1 Global", "Original", scope="Global", owner=AGENT1
+            "Agent1 Global Edit", "Original", scope="Global", owner=AGENT1
         )
-        set_value_as(AGENT2, "HD Saved Reply", reply.name, {"message": "Edited"})
-        self.assertEqual(self.stored(reply.name).message, "Edited")
+        set_value_as(AGENT1, "HD Saved Reply", reply.name, {"message": "By owner"})
+        self.assertEqual(self.stored(reply.name).message, "By owner")
+        set_value_as(
+            ADMIN_AGENT, "HD Saved Reply", reply.name, {"message": "By manager"}
+        )
+        self.assertEqual(self.stored(reply.name).message, "By manager")
 
     def tearDown(self):
         frappe.set_user("Administrator")
