@@ -19,6 +19,7 @@ from helpdesk.helpdesk.doctype.hd_ticket_comment.hd_ticket_comment import (
 from helpdesk.mixins.mentions import HasMentions
 from helpdesk.test_utils import (
     create_agent,
+    create_contact,
     delete_doc_as,
     insert_as,
     insert_as_data_import,
@@ -704,6 +705,7 @@ class TestCommentReactionsNeedTicketRead(FrappeTestCase):
             agent_group="Reactions Read In",
             raised_by="reactions_read_requester@example.com",
         )
+        self.ticket = ticket.name
         comment = frappe.get_doc(
             {
                 "doctype": "HD Ticket Comment",
@@ -736,4 +738,23 @@ class TestCommentReactionsNeedTicketRead(FrappeTestCase):
         frappe.set_user("Administrator")
         self.assertEqual(
             [(r["emoji"], r["count"]) for r in reactions], [(PRESET_EMOJIS[0], 1)]
+        )
+
+    def test_requester_of_the_ticket_gets_no_reactions(self):
+        requester = create_contact(
+            "ReactionsRequester", "reactions_read_requester@example.com"
+        )["user"]
+        self.assertTrue(
+            frappe.has_permission("HD Ticket", "read", doc=self.ticket, user=requester)
+        )
+        frappe.set_user(requester)
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                get_reactions(self.comment)
+            with self.assertRaises(frappe.PermissionError):
+                toggle_reaction(self.comment, PRESET_EMOJIS[1])
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(
+            len(frappe.get_doc("HD Ticket Comment", self.comment).reactions), 1
         )
