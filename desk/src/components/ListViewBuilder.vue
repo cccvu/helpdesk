@@ -1359,19 +1359,23 @@ function listIdle(): boolean {
 function offerReload({ unknown = false } = {}) {
   if (unknown) tracker.reconnect();
   else tracker.event();
+  // A reload that starts keeps the pill hidden until it finishes.
+  if (listIdle() && reloadNewRows()) return;
   newCount.value = tracker.count;
-  if (listIdle()) reloadNewRows();
 }
 
-async function reloadNewRows() {
+/** The reload's promise, or null when none started (the count stays). */
+function reloadNewRows(): Promise<void> | null {
   // Another request (a filter, a sort) is on its way and its response must
   // win: keep the count, the pill stays.
-  if (list.loading && !tracker.reloading) return;
-  if (!tracker.startReload()) return; // one in flight; it runs once more
-  const ok = await submitList();
-  const again = ok ? tracker.reloadSucceeded() : tracker.reloadFailed();
-  newCount.value = tracker.count;
-  if (again && listIdle()) reloadNewRows();
+  if (list.loading && !tracker.reloading) return null;
+  if (!tracker.startReload()) return null; // one in flight; it runs once more
+  return (async () => {
+    const ok = await submitList();
+    const again = ok ? tracker.reloadSucceeded() : tracker.reloadFailed();
+    newCount.value = tracker.count;
+    if (again && listIdle()) reloadNewRows();
+  })();
 }
 
 /**

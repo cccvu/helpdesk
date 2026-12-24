@@ -3,7 +3,7 @@
     ref="iframeRef"
     :srcdoc="htmlContent"
     sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
-    :title="__('Email')"
+    :title="sender ? __('Email from {0}', [sender]) : __('Email')"
     class="prose-f block h-10 max-h-[500px] w-full"
   />
 </template>
@@ -11,6 +11,7 @@
 <script setup lang="ts">
 import { sanitizeEmailHtml } from "@/emailHtml";
 import { useAppearanceStore } from "@/stores/appearance";
+import { __ } from "@/translation";
 import { dataTheme, getFontFamily, stripEmailColors } from "@/utils";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
@@ -19,11 +20,21 @@ const props = defineProps({
     type: String,
     required: true,
   },
+  // Names the frame for screen readers, which list every email frame by title.
+  sender: {
+    type: String,
+    default: "",
+  },
 });
 
 const appearance = useAppearanceStore();
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
+let refitFrame = 0;
+// Content whose height depends on the frame's (an @media (max-height) rule)
+// never settles; each cycle shrinks, so unsettled shrinks in a row are capped.
+const MAX_UNSETTLED_SHRINKS = 20;
+let shrinks = 0;
 const _content = ref(stripEmailColors(sanitizeEmailHtml(props.content)));
 
 // Get CSS path - in dev Vite serves it directly, in prod we need the built path
@@ -84,21 +95,15 @@ function replaceReplyToContent(
   forGmail: boolean
 ) {
   if (!replyToContentElement) return;
-  const randomId = Math.random().toString(36).substring(2, 7);
-  const wrapper = doc.createElement("div");
+  const wrapper = doc.createElement("details");
   wrapper.classList.add("replied-content");
 
-  const collapseLabel = doc.createElement("label");
-  collapseLabel.classList.add("collapse");
-  collapseLabel.setAttribute("for", randomId);
-  collapseLabel.innerHTML = "...";
-  wrapper.appendChild(collapseLabel);
-
-  const collapseInput = doc.createElement("input");
-  collapseInput.setAttribute("id", randomId);
-  collapseInput.setAttribute("class", "replyCollapser");
-  collapseInput.setAttribute("type", "checkbox");
-  wrapper.appendChild(collapseInput);
+  const summary = doc.createElement("summary");
+  summary.classList.add("collapse");
+  summary.setAttribute("aria-label", __("Quoted text"));
+  summary.setAttribute("title", __("Quoted text"));
+  summary.textContent = "...";
+  wrapper.appendChild(summary);
 
   if (forGmail) {
     const prevSibling = replyToContentElement.previousElementSibling;
@@ -115,7 +120,14 @@ function replaceReplyToContent(
     const replyToContentIndex = allSiblings.indexOf(replyToContentElement);
     const followingSiblings = allSiblings.slice(replyToContentIndex + 1);
 
-    if (followingSiblings.length === 0) return;
+    // Nothing follows to fold: unwrap the marker, keeping its content, so the
+    // next lookup can't find it again.
+    if (followingSiblings.length === 0) {
+      replyToContentElement.replaceWith(
+        ...Array.from(replyToContentElement.childNodes)
+      );
+      return;
+    }
 
     const clonedFollowingSiblings = followingSiblings.map((sibling) =>
       sibling.cloneNode(true)
@@ -153,6 +165,7 @@ const htmlContent = computed(
         --bg-surface-gray-3: #343434;
         --bg-surface-gray-4: #424242;
       }
+      /* Keep the toggle's styles in step with .replied-content in index.css. */
       .replied-content .collapse {
         margin: 10px 0 10px 0;
         visibility: visible;
@@ -167,6 +180,14 @@ const htmlContent = computed(
         width: 23px;
         justify-content: center;
         border-radius: 5px;
+        list-style: none;
+      }
+      .replied-content .collapse::-webkit-details-marker {
+        display: none;
+      }
+      .replied-content .collapse:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
       }
       .replied-content .collapse:hover {
         background: #dadce0;
@@ -178,17 +199,12 @@ const htmlContent = computed(
       [data-theme='dark'] .replied-content .collapse:hover {
         background: #525252;
       }
-      .replied-content .collapse + input {
-        display: none;
-      }
-      .replied-content .collapse + input + div {
-        display: none;
-      }
-      .replied-content .collapse + input:checked + div {
-        display: block;
-      }
       .email-content {
+        display: flow-root;
         word-break: break-word;
+      }
+      .email-content :where(p.MsoNormal, li.MsoNormal, div.MsoNormal) {
+        margin: 0;
       }
       .email-content :is(:where(img):not(:where([class~='not-prose'], [class~='not-prose'] *))) {
         border-width: 0;
@@ -214,6 +230,7 @@ const htmlContent = computed(
 watch(iframeRef, (iframe) => {
   if (iframe) {
     iframe.onload = () => {
+      shrinks = 0;
       const emailContent =
         iframe.contentWindow?.document.querySelector(".email-content");
       if (!emailContent) return;
@@ -237,6 +254,8 @@ watch(iframeRef, (iframe) => {
 
       // This is to ensure that keyboard shortcuts work even when the iframe is focused. For example, pressing "r" to reply to an email should work even if the user has clicked inside the email content.
       iframe.contentDocument?.addEventListener("keydown", (e) => {
+        // A focused quote toggle owns its keys, as a focused input does.
+        if ((e.target as Element | null)?.closest?.("summary")) return;
         document.dispatchEvent(
           new KeyboardEvent("keydown", {
             key: e.key,
@@ -254,19 +273,8 @@ watch(iframeRef, (iframe) => {
       // collapses). Safari doesn't run listeners the parent adds inside a
       // sandboxed frame, so the size is observed from the parent.
       resizeObserver?.disconnect();
-      const frameDoc = iframe.contentDocument;
-      if (!frameDoc) return;
-      resizeObserver = new ResizeObserver(() => {
-        requestAnimationFrame(() => {
-          // Without the 1px tolerance, content sized to the frame (height:
-          // 100%) would grow it a pixel at a time.
-          const height = frameDoc.documentElement.offsetHeight + 1;
-          if (Math.abs(height - parseFloat(iframe.style.height || "0")) > 1) {
-            fitHeight(iframe);
-          }
-        });
-      });
-      resizeObserver.observe(frameDoc.documentElement);
+      resizeObserver = new ResizeObserver(() => scheduleRefit(iframe));
+      resizeObserver.observe(emailContent);
     };
   }
 });
@@ -274,6 +282,7 @@ watch(iframeRef, (iframe) => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   resizeObserver = null;
+  cancelAnimationFrame(refitFrame);
 });
 
 watch(dataTheme, (theme) => {
@@ -298,10 +307,58 @@ watch(
 function fitHeight(iframe: HTMLIFrameElement) {
   const doc = iframe.contentDocument;
   if (!doc) return;
-  const fit = () => {
-    iframe.style.height = doc.documentElement.offsetHeight + 1 + "px";
-  };
-  fit();
-  doc.fonts?.ready.then(fit);
+  refit(iframe);
+  doc.fonts?.ready.then(() => {
+    if (iframe.contentDocument === doc) refit(iframe);
+  });
+}
+
+// A new height can change the content's (vh, @media); the observer may miss a
+// size that changed and changed back, so every change re-measures next frame.
+function refit(iframe: HTMLIFrameElement) {
+  const doc = iframe.contentDocument;
+  const height = doc ? contentHeight(doc) : null;
+  if (height !== null && setFrameHeight(iframe, height)) scheduleRefit(iframe);
+}
+
+function scheduleRefit(iframe: HTMLIFrameElement) {
+  if (refitFrame) return;
+  refitFrame = requestAnimationFrame(() => {
+    refitFrame = 0;
+    refit(iframe);
+  });
+}
+
+// The wrapper's bottom, not the document's height: mail that sets
+// html, body { height: 100% } would tie that to the frame's own height.
+function contentHeight(doc: Document): number | null {
+  const win = doc.defaultView;
+  const wrapper = doc.querySelector(".email-content");
+  if (!win || !wrapper) return null;
+  let bottom = wrapper.getBoundingClientRect().bottom + win.scrollY;
+  for (const el of [doc.body, doc.documentElement]) {
+    const style = win.getComputedStyle(el);
+    bottom +=
+      (parseFloat(style.paddingBottom) || 0) +
+      (parseFloat(style.borderBottomWidth) || 0) +
+      (parseFloat(style.marginBottom) || 0);
+  }
+  return Math.ceil(bottom) + 1;
+}
+
+function setFrameHeight(iframe: HTMLIFrameElement, height: number): boolean {
+  const current = parseFloat(iframe.style.height || "0");
+  // Without the 1px tolerance, content sized to the frame (100vh) would grow
+  // it a pixel at a time.
+  if (Math.abs(height - current) <= 1) {
+    shrinks = 0; // settled: later shrinks are the reader's (a quote closes)
+    return false;
+  }
+  if (height < current) {
+    if (shrinks >= MAX_UNSETTLED_SHRINKS) return false;
+    shrinks++;
+  }
+  iframe.style.height = height + "px";
+  return true;
 }
 </script>

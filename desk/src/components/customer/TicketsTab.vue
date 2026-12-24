@@ -114,12 +114,20 @@
 
               <!-- First Response -->
               <div v-if="!isMobileView" class="text-ink-gray-6">
-                {{ dayjsLocal(ticket.response_by).fromNow() }}
+                {{
+                  ticket.response_by
+                    ? dayjsLocal(ticket.response_by).fromNow()
+                    : "—"
+                }}
               </div>
 
               <!-- Resolution -->
               <div v-if="!isMobileView" class="text-ink-gray-6">
-                {{ dayjsLocal(ticket.resolution_by).fromNow() }}
+                {{
+                  ticket.resolution_by
+                    ? dayjsLocal(ticket.resolution_by).fromNow()
+                    : "—"
+                }}
               </div>
 
               <!-- Assigned To -->

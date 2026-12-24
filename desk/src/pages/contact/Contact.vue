@@ -141,7 +141,7 @@ import {
   Button,
   Dropdown,
   Tabs,
-  dayjs,
+  dayjsLocal,
   usePageMeta,
 } from "frappe-ui";
 import { computed, h, markRaw, onMounted, ref } from "vue";
@@ -222,7 +222,7 @@ const contactInfo = computed(() => {
     {
       icon: markRaw(ModifiedIcon),
       value: __("Last seen {0}", [
-        dayjs(contactInfoResource.data?.last_seen).fromNow(),
+        dayjsLocal(contactInfoResource.data?.last_seen).fromNow(),
       ]),
       condition: !!contactInfoResource.data?.last_seen,
     },

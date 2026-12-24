@@ -28,14 +28,14 @@
         }}</span>
       </div>
       <span class="text-sm text-ink-gray-5">{{
-        dayjs.tz(article.modified).fromNow()
+        dayjsLocal(article.modified).fromNow()
       }}</span>
     </div>
   </router-link>
 </template>
 
 <script setup lang="ts">
-import { Avatar, dayjs } from "frappe-ui";
+import { Avatar, dayjsLocal } from "frappe-ui";
 import { Article } from "@/types";
 
 const props = defineProps<{

@@ -48,7 +48,10 @@ import LucideCode from "~icons/lucide/code";
 import LucideMoon from "~icons/lucide/moon";
 import LucideSun from "~icons/lucide/sun";
 
-import { mobileSidebarOpened as sidebarOpened } from "@/composables/mobile";
+import {
+  mobileSidebarOpened as sidebarOpened,
+  mobileSidebarOpener,
+} from "@/composables/mobile";
 import { useApps } from "@/composables/useApps";
 import { __ } from "@/translation";
 import AppSidebar from "./AppSidebar.vue";
@@ -102,10 +105,6 @@ const configStore = useConfigStore();
 // Open the Appearance dialog once the drawer has closed, and return focus to
 // the button that opened the drawer when the dialog closes.
 let appearancePending = false;
-let drawerOpener: HTMLElement | null = null;
-watch(sidebarOpened, (open) => {
-  if (open) drawerOpener = document.activeElement as HTMLElement | null;
-});
 const appearanceMenuOption = {
   label: __("Appearance"),
   icon: "lucide-palette",
@@ -116,9 +115,12 @@ const appearanceMenuOption = {
 };
 
 function onDrawerClosed() {
-  if (!appearancePending) return;
+  if (!appearancePending) {
+    mobileSidebarOpener.value?.focus();
+    return;
+  }
   appearancePending = false;
-  appearance.openDialog(drawerOpener);
+  appearance.openDialog(mobileSidebarOpener.value);
 }
 
 // Offers the source of the running app (AGPL), from its pyproject.toml.

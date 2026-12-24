@@ -102,7 +102,12 @@ import { useScreenSize } from "@/composables/screen";
 import { useConfigStore } from "@/stores/config";
 import { globalStore } from "@/stores/globalStore";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
-import { isContentEmpty, isCustomerPortal, uploadFunction } from "@/utils";
+import {
+  isContentEmpty,
+  isCustomerPortal,
+  siteToday,
+  uploadFunction,
+} from "@/utils";
 import LucideWarning from "~icons/lucide/triangle-alert";
 import { ActivityIcon, DetailsIcon } from "@/components/icons";
 import {
@@ -184,7 +189,7 @@ const tabs = computed(() => [
 ]);
 
 function getTodayKey() {
-  return new Date().toISOString().split("T")[0];
+  return siteToday();
 }
 
 function dismissBanner() {

@@ -163,7 +163,7 @@ import {
   TicketSymbol,
 } from "@/types";
 import { useResizeObserver, useStorage } from "@vueuse/core";
-import { dayjs } from "frappe-ui";
+import { dayjsLocal } from "frappe-ui";
 import { computed, inject, ref } from "vue";
 import FieldLabel from "../FieldLabel.vue";
 import Section from "../Section.vue";
@@ -305,7 +305,7 @@ function getStatusColor(status: string) {
 }
 
 function formatDate(date: string) {
-  return dayjs(date).format(dateFormat.toUpperCase());
+  return dayjsLocal(date).format(dateFormat.toUpperCase());
 }
 function openTicket(name: string) {
   let url = window.location.origin + "/helpdesk/tickets/" + name;
