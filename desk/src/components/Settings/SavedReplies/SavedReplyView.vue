@@ -45,7 +45,7 @@
         <p v-if="!canEdit" class="text-p-sm text-ink-gray-6">
           {{
             __(
-              "Only the owner or an agent manager can change this saved reply. Duplicate it to make your own copy."
+              "Only the owner or an agent manager can change this saved reply. To make your own copy, duplicate it from the saved replies list."
             )
           }}
         </p>
@@ -269,8 +269,11 @@ const getSavedReplyData = createResource({
   },
 });
 
+// A stored reply stays read-only until it has loaded and its owner is known
 const canEdit = computed(() =>
-  canEditSavedReply(getSavedReplyData.data?.owner)
+  getSavedReplyData.data
+    ? canEditSavedReply(getSavedReplyData.data.owner)
+    : !savedRepliesActiveScreen.value.data?.name
 );
 
 const getTeamsListResource = createListResource({
