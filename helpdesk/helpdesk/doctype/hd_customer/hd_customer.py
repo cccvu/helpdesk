@@ -7,7 +7,7 @@ from frappe.core.api.user_invitation import invite_by_email
 from frappe.model.document import Document
 from frappe.utils import validate_email_address
 
-from helpdesk.api.contact import delete_tickets_together
+from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import delete_tickets_together
 from helpdesk.integrations.erpnext.utils import (
     cascade_rename,
     in_cascade,
