@@ -54,9 +54,10 @@ export interface SearchItem {
   reference_name?: string;
 }
 
-/** Server highlights matches with <mark>; palette rows render plain text. */
-export function stripTags(value: string): string {
-  return (value ?? "").replace(/<[^>]*>/g, "");
+/** Removes only the server's <mark> highlighting. The indexed text is already
+ * plain, so anything else in angle brackets is content, e.g. `<a@b.c>`. */
+export function stripMarks(value: string): string {
+  return (value ?? "").replace(/<\/?mark>/g, "");
 }
 
 export interface TitleRun {
@@ -71,7 +72,7 @@ export function titleRuns(marked: string): TitleRun[] {
   return (marked ?? "")
     .split(/(<mark>[\s\S]*?<\/mark>)/g)
     .map((part) => ({
-      text: stripTags(part),
+      text: stripMarks(part),
       match: part.startsWith("<mark>"),
     }))
     .filter((run) => run.text.length > 0);

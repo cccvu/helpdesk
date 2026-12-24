@@ -8,6 +8,7 @@ import { fuzzyScore, scoreCommand } from "./fuzzyScore";
 import {
   CONTEXT_WEIGHT,
   FLAT_OPTION_WEIGHT,
+  stripMarks,
   titleRuns,
   type Command,
 } from "./paletteTypes";
@@ -237,15 +238,52 @@ assert.deepEqual(
 
 assert.deepEqual(titleRuns(""), [], "empty in, empty out");
 
-// The whole reason for rendering runs as text nodes: markup in ticket content
-// must come out inert, never as elements.
+// The indexed text is plain, so angle brackets are content and must survive.
+assert.deepEqual(
+  titleRuns("Ann <a@b.c> wrote <mark>login</mark>"),
+  [
+    { text: "Ann <a@b.c> wrote ", match: false },
+    { text: "login", match: true },
+  ],
+  "angle-bracket text is kept"
+);
+
+assert.deepEqual(
+  titleRuns("Ann <<mark>ann</mark>@b.c>"),
+  [
+    { text: "Ann <", match: false },
+    { text: "ann", match: true },
+    { text: "@b.c>", match: false },
+  ],
+  "a mark inside angle brackets keeps the brackets"
+);
+
+// Markup in ticket content stays literal text; callers render runs as text
+// nodes, never as elements.
 assert.deepEqual(
   titleRuns("<script>alert(1)</script> and <mark>hi</mark>"),
   [
-    { text: "alert(1) and ", match: false },
+    { text: "<script>alert(1)</script> and ", match: false },
     { text: "hi", match: true },
   ],
-  "other tags are stripped, not rendered"
+  "other tags stay as text"
+);
+
+// Unbalanced or nested highlight markers never show up as text.
+assert.deepEqual(
+  titleRuns("<mark><mark>a</mark></mark> b <mark>c"),
+  [
+    { text: "a", match: true },
+    { text: " b c", match: false },
+  ],
+  "nested and unclosed marks are removed"
+);
+
+// A search hit's palette title (searchCommands) drops only the markers.
+assert.equal(
+  stripMarks("Ann <a@b.c> <mark>login</mark> <b>x</b>"),
+  "Ann <a@b.c> login <b>x</b>",
+  "the palette title keeps angle-bracket text"
 );
 
 console.log("fuzzyScore: all checks passed");
