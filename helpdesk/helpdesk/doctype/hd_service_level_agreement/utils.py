@@ -58,6 +58,9 @@ def condition_matches(sla: frappe._dict, context: dict) -> bool:
     frappe.flags.mute_messages = True  # a helper's error isn't for the requester
     try:
         return bool(frappe.safe_eval(sla.condition, None, context))
+    except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+        # the transaction is lost; let the caller retry the whole request
+        raise
     except Exception as e:
         # the exception's text can quote ticket values, so only its type is logged
         frappe.log_error(

@@ -44,6 +44,13 @@ class TestHDServiceLevelAgreement(FrappeTestCase):
         self.assertNotIn("<b>", str(refused.exception))
 
         sla.reload()
+        sla.condition_json = "<b>x</b>"
+        with self.assertRaises(frappe.ValidationError) as refused:
+            sla.save()
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", str(refused.exception))
+        self.assertNotIn("<b>", str(refused.exception))
+
+        sla.reload()
         sla.condition = 'doc.priority == "High"'
         sla.save()
         self.assertEqual(
@@ -86,11 +93,13 @@ class TestHDServiceLevelAgreement(FrappeTestCase):
         # validate() refuses this condition, as for one stored before an upgrade
         frappe.db.set_value(DOCTYPE, broken.name, "condition", "doc[doc.subject]")
         frappe.clear_messages()
+        frappe.flags.mute_messages = False
 
         ticket = make_ticket(subject=f"sentinel {suffix}", priority="High")
 
         self.assertNotIn(ticket.sla, (None, broken.name))
         self.assertEqual(frappe.get_message_log(), [])
+        self.assertFalse(frappe.flags.mute_messages)  # restored after each evaluation
         logged = frappe.get_all(
             "Error Log",
             filters={"error": ["like", f"{broken.name}%"]},
