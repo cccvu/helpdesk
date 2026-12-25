@@ -256,7 +256,7 @@ class TestHDSettingsTemplates(FrappeTestCase):
                     )
 
     def test_a_refusal_shows_no_real_ticket_data(self):
-        """Templates trial-render against a blank ticket, so an error that
+        """Templates trial-render against a synthetic ticket, so an error that
         quotes a value never quotes a real ticket's."""
         subject = f"Private subject {frappe.generate_hash()}"
         ticket = make_ticket(subject=subject)
