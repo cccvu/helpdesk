@@ -220,7 +220,13 @@ ignore_links_on_delete = [
 # Interim backport of frappe/frappe#44068 that also ignores a client's force,
 # in Document.rename and frappe.rename_doc: drop with
 # helpdesk/overrides/document.py.
-before_request = ["helpdesk.overrides.document.ignore_client_validate_rename"]
+# refuse_identity_changes runs for jobs too, as bulk edit applies client values
+# in one (helpdesk/overrides/document_update.py).
+before_request = [
+    "helpdesk.overrides.document.ignore_client_validate_rename",
+    "helpdesk.overrides.document_update.refuse_identity_changes",
+]
+before_job = ["helpdesk.overrides.document_update.refuse_identity_changes"]
 override_whitelisted_methods = {
     "frappe.rename_doc": "helpdesk.overrides.document.rename_doc",
     # Both names: Frappe maps its legacy one to the api one, and an override is
