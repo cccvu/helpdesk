@@ -155,12 +155,21 @@ def get_banner_context(ticket: dict, next_working_day_dt) -> dict:
 
 
 def get_sample_ticket() -> frappe._dict:
-    """A blank ticket to trial-render templates with. Never a real ticket: a
-    refusal quotes the error, and a template can put field values into one."""
+    """A synthetic ticket to trial-render templates with. Never a real ticket:
+    a refusal quotes the error, and a template can put field values into one.
+    Fields every real ticket has get placeholders, so `|truncate` and the like
+    don't fail on them."""
     ticket = frappe.new_doc("HD Ticket").as_dict()
     now = now_datetime()
     ticket.update(
-        name="1", creation=now, modified=now, opening_date=now.date(), key="sample"
+        name="1",
+        creation=now,
+        modified=now,
+        opening_date=now.date(),
+        key="sample",
+        subject="Sample subject",
+        raised_by="sample@example.com",
+        description="<p>Sample description</p>",
     )
     return frappe._dict(ticket)
 

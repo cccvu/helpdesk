@@ -264,7 +264,7 @@ class TestHDSettingsTemplates(FrappeTestCase):
         self.assertTrue(key)
         for template, shown in (
             ("{{ {}[doc.key].x }}", "sample"),
-            ("{{ {}[doc.subject].x }}", "None"),
+            ("{{ {}[doc.subject].x }}", "Sample subject"),
             ("{{ {}[doc.name ~ doc.key].x }}", "1sample"),
         ):
             with self.subTest(template=template):
@@ -277,18 +277,19 @@ class TestHDSettingsTemplates(FrappeTestCase):
                 self.assertNotIn(key, message)
                 self.assertNotIn(subject, message)
 
-    def test_the_sample_ticket_is_blank(self):
+    def test_the_sample_ticket_is_synthetic(self):
         make_ticket(subject=f"Private subject {frappe.generate_hash()}")
         sample = get_sample_ticket()
         self.assertEqual((sample.name, sample.key), ("1", "sample"))
-        self.assertFalse(sample.subject)
-        self.assertFalse(sample.raised_by)
+        self.assertEqual(sample.subject, "Sample subject")
+        self.assertEqual(sample.raised_by, "sample@example.com")
+        self.assertTrue(sample.description)
         self.assertTrue(sample.creation and sample.opening_date)
 
     def test_default_custom_and_empty_templates_save(self):
         custom = {
             "feedback_email_content": "<p>Rate #{{ doc.name }}: {{ url }}</p>",
-            "acknowledgement_email_content": "<p>{{ doc.subject }} {{ unknown }}</p>",
+            "acknowledgement_email_content": "<p>{{ doc.subject|truncate(20) }} {{ unknown }}</p>",
             "reply_email_to_agent_content": "{{ message }} {{ ticket_url }}",
             "reply_via_agent_email_content": "<p>#{{ doc.name }}</p>{{ message }}",
             "reply_to_template": "support+{{ doc.name }}@example.com",

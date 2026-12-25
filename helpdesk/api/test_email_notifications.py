@@ -98,6 +98,7 @@ class TestEmailNotificationTemplates(FrappeTestCase):
             for content in (
                 get_default_email_content(content_type),
                 "<p>Ticket #{{ doc.name }} {{ unknown }}</p>",
+                "<p>Re: {{ doc.subject|truncate(80) }} ({{ doc.raised_by|length }})</p>",
                 "",
             ):
                 with self.subTest(field=fieldname, content=content):
