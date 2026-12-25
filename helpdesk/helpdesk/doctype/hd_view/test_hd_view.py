@@ -221,6 +221,14 @@ class TestHDView(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("HD View", self.private, "public"), 1)
         self.assertIn(self.private, visible_views(OTHER_AGENT))
 
+    def test_manager_updates_and_deletes_another_agents_view(self):
+        set_value_as(MANAGER, "HD View", self.private, {"label": "Managed"})
+        self.assertEqual(
+            frappe.db.get_value("HD View", self.private, "label"), "Managed"
+        )
+        delete_doc_as(MANAGER, "HD View", self.private)
+        self.assertFalse(frappe.db.exists("HD View", self.private))
+
     def test_navigation_through_a_readable_view(self):
         public = insert_as(MANAGER, view_doc(label="Team", public=1))["name"]
         for view in (self.standard, public, self.private):

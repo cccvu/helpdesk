@@ -158,6 +158,17 @@ doc_events = {
     "Custom Field": {
         "before_validate": "helpdesk.extends.labels.check_select_options",
     },
+    "Dashboard Chart": {
+        "before_insert": "helpdesk.extends.dashboard_widgets.check_widget_create",
+    },
+    "Number Card": {
+        "before_insert": "helpdesk.extends.dashboard_widgets.check_widget_create",
+    },
+    "List Filter": {
+        "before_validate": "helpdesk.extends.list_filter.check_list_filter",
+        "before_rename": "helpdesk.extends.list_filter.check_list_filter",
+        "on_trash": "helpdesk.extends.list_filter.check_list_filter",
+    },
     "Workspace": {
         "before_validate": "helpdesk.extends.workspace.check_workspace_write",
         "before_rename": "helpdesk.extends.workspace.check_workspace_change",
