@@ -24,6 +24,8 @@ import html
 import frappe
 from frappe import _
 
+from helpdesk.extends.setup_flags import setting_up
+
 UNSAFE_LABEL_CHARS = '"<>'
 
 
@@ -169,10 +171,7 @@ def _pieces(value):
 
 
 def _checked():
-    flags = frappe.flags
-    return not (
-        flags.in_install or flags.in_migrate or flags.in_patch or flags.in_fixtures
-    )
+    return not setting_up()
 
 
 def _refuse(tag):

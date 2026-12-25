@@ -1,4 +1,5 @@
 import json
+import re
 from unittest.mock import patch
 
 import frappe
@@ -10,6 +11,7 @@ from helpdesk.api import tags as helpdesk_tags
 from helpdesk.extends import labels
 from helpdesk.extends.labels import is_safe_label
 from helpdesk.test_utils import (
+    frappe_flag,
     insert_as,
     make_agent,
     make_ticket,
@@ -425,9 +427,7 @@ class TestKanbanColumnLabels(FrappeTestCase):
         name = self.make_board("labels first")["name"]
         doc = frappe.get_doc("Kanban Board", name)
         doc.append("columns", {"column_name": "R&D"})
-        with patch.object(
-            labels.frappe, "get_all", wraps=frappe.get_all
-        ) as get_all:
+        with patch.object(labels.frappe, "get_all", wraps=frappe.get_all) as get_all:
             labels.check_kanban_columns(doc)
             get_all.assert_not_called()
             doc.append("columns", {"column_name": 'x"y'})
@@ -469,6 +469,23 @@ class TestKanbanColumnLabels(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             labels.check_select_options(custom)
 
+    def test_a_custom_select_field_a_board_groups_by_is_refused(self):
+        # Through the document API, so the Custom Field hook is what refuses.
+        insert_as(AGENT, board("labels custom api", (), field_name="labels_api"))
+        custom = {
+            "doctype": "Custom Field",
+            "dt": "ToDo",
+            "fieldname": "labels_api",
+            "label": "Labels API",
+            "fieldtype": "Select",
+            "options": 'New\nx"y',
+        }
+        with self.assertRaisesRegex(frappe.ValidationError, re.escape(KANBAN_MESSAGE)):
+            frappe.get_doc(custom).insert()
+        self.assertFalse(
+            frappe.db.exists("Custom Field", {"dt": "ToDo", "fieldname": "labels_api"})
+        )
+
     def test_other_options_are_not_restricted(self):
         self.make_board("labels select other")
 
@@ -503,12 +520,11 @@ class TestKanbanColumnLabels(FrappeTestCase):
         for doc in allowed:
             with self.subTest(doctype=doc.doctype, field=doc.get("field_name")):
                 labels.check_select_options(doc)
-        # Install, migrate, patches and fixtures write options unchecked
-        frappe.flags.in_migrate = True
-        try:
-            labels.check_select_options(setter("status", "options", 'x"y'))
-        finally:
-            frappe.flags.in_migrate = False
+        # Install, uninstall, migrate, patches and fixtures write unchecked
+        for flag in ("in_migrate", "in_uninstall"):
+            with self.subTest(flag=flag), frappe_flag(flag):
+                labels.check_select_options(setter("status", "options", 'x"y'))
+                labels.check_tag_rename(None, None, "old", 'x"y')
 
     def test_quick_kanban_board(self):
         doc = as_user(

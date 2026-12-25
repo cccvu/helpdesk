@@ -1,11 +1,18 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from helpdesk.test_utils import delete_doc_as, insert_as, make_agent, set_value_as
+from helpdesk.test_utils import (
+    delete_doc_as,
+    frappe_flag,
+    insert_as,
+    make_agent,
+    set_value_as,
+)
 
 AGENT = "list-filter.agent@example.com"
 OTHER = "list-filter.other@example.com"
 SYSTEM_MANAGER = "list-filter.system@example.com"
+REFUSED = "Only a System Manager can change a global or another user's list filter"
 
 
 def list_filter(for_user, name="Open tickets"):
@@ -53,7 +60,7 @@ class TestListFilterOwner(FrappeTestCase):
         frappe.set_user("Administrator")
 
     def assertRefused(self, method, *args):
-        with self.assertRaises(frappe.PermissionError):
+        with self.assertRaisesRegex(frappe.PermissionError, REFUSED):
             method(*args)
 
     def test_agent_can_not_create_a_global_filter_or_one_for_someone_else(self):
@@ -102,6 +109,15 @@ class TestListFilterOwner(FrappeTestCase):
         delete_doc_as(SYSTEM_MANAGER, "List Filter", self.global_filter)
         delete_doc_as(SYSTEM_MANAGER, "List Filter", name)
         self.assertFalse(frappe.db.exists("List Filter", self.global_filter))
+        self.assertEqual(
+            frappe.db.get_value("List Filter", self.others, "filters"), "[]"
+        )
+
+    def test_setting_up_writes_any_filter(self) -> None:
+        with frappe_flag("in_migrate"):
+            name = insert_as(AGENT, list_filter("", "Migrated"))["name"]
+            set_value_as(AGENT, "List Filter", self.others, {"filters": "[]"})
+        self.assertFalse(frappe.db.get_value("List Filter", name, "for_user"))
         self.assertEqual(
             frappe.db.get_value("List Filter", self.others, "filters"), "[]"
         )

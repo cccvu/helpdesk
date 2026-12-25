@@ -13,10 +13,12 @@ Drop this once Frappe keeps List Filter to its for_user.
 import frappe
 from frappe import _
 
+from helpdesk.extends.setup_flags import setting_up
+
 
 def check_list_filter(doc, method=None, *args, **kwargs):
     """List Filter before_validate, before_rename and on_trash."""
-    if _setting_up() or "System Manager" in frappe.get_roles():
+    if setting_up() or "System Manager" in frappe.get_roles():
         return
     user = frappe.session.user
     if doc.for_user != user:
@@ -27,17 +29,6 @@ def check_list_filter(doc, method=None, *args, **kwargs):
         )
         if stored and stored.for_user != user:
             _refuse()
-
-
-def _setting_up():
-    flags = frappe.flags
-    return bool(
-        flags.in_install
-        or flags.in_uninstall
-        or flags.in_migrate
-        or flags.in_patch
-        or flags.in_fixtures
-    )
 
 
 def _refuse():

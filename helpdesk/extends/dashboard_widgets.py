@@ -10,18 +10,19 @@ Drop this once those methods check create permission.
 """
 
 import frappe
+from frappe import _
+
+from helpdesk.extends.setup_flags import setting_up
 
 
 def check_widget_create(doc, method=None):
     """Dashboard Chart and Number Card before_insert."""
-    flags = frappe.flags
-    if (
-        flags.in_install
-        or flags.in_uninstall
-        or flags.in_migrate
-        or flags.in_patch
-        or flags.in_fixtures
-        or flags.in_import
-    ):
+    # A data import inserts without ignore_permissions, so Frappe checks
+    # create itself; module and dashboard syncs set in_import too.
+    if setting_up(importing=True):
         return
-    frappe.has_permission(doc.doctype, "create", throw=True)
+    if not frappe.has_permission(doc.doctype, "create"):
+        frappe.throw(
+            _("Only a role that may create a {0} can add one").format(_(doc.doctype)),
+            frappe.PermissionError,
+        )

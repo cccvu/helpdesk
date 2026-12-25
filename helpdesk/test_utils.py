@@ -1208,3 +1208,15 @@ def clear_ticket_rule_maps():
 
     clear_doctype_map("Assignment Rule", "HD Ticket")
     clear_doctype_map("Assignment Rule", "due_date_rules_for_HD Ticket")
+
+
+@contextmanager
+def frappe_flag(name: str):
+    """Set frappe.flags.<name> (in_migrate, in_import, ...) for the block, and
+    restore its previous value after it."""
+    previous = frappe.flags.get(name)
+    frappe.flags[name] = True
+    try:
+        yield
+    finally:
+        frappe.flags[name] = previous
