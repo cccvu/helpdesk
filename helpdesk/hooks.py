@@ -147,6 +147,15 @@ doc_events = {
     "Kanban Board": {
         "before_validate": "helpdesk.extends.labels.check_kanban_columns",
     },
+    "Kanban Board Column": {
+        "before_validate": "helpdesk.extends.labels.check_kanban_column",
+    },
+    "Property Setter": {
+        "before_validate": "helpdesk.extends.labels.check_select_options",
+    },
+    "Custom Field": {
+        "before_validate": "helpdesk.extends.labels.check_select_options",
+    },
     "Workspace": {
         "before_validate": "helpdesk.extends.workspace.check_workspace_write",
         "before_rename": "helpdesk.extends.workspace.check_workspace_change",

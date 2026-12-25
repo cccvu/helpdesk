@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.desk.doctype.kanban_board import kanban_board
@@ -6,6 +7,7 @@ from frappe.desk.doctype.tag import tag as frappe_tag
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api import tags as helpdesk_tags
+from helpdesk.extends import labels
 from helpdesk.extends.labels import is_safe_label
 from helpdesk.test_utils import (
     insert_as,
@@ -17,7 +19,24 @@ from helpdesk.test_utils import (
 
 AGENT = "labels.agent@example.com"
 
-SAFE = ("R&D", "Dean's office", "Q & A", "a=b", "C++", "50%", "naïve", "a;b")
+SAFE = (
+    "R&D",
+    "Dean's office",
+    "Q & A",
+    "a=b",
+    "C++",
+    "50%",
+    "naïve",
+    "a;b",
+    # Ampersands that decode to nothing unsafe, legacy entity names included
+    "Dept&notices",
+    "Fees&times",
+    "Lab&parameters",
+    "&amp;",
+    "&amp",
+    "x &amp; y",
+    "Fish &amp chips",
+)
 UNSAFE = (
     'x"y',
     "<b",
@@ -26,11 +45,18 @@ UNSAFE = (
     "&quot;",
     "&#34;",
     "&#x22;",
+    "&#x3c;",
     "&QUOT;",
     "&lt",
-    "&amp",
-    "x &amp; y",
+    # Unsafe once decoded twice
+    "&amp;lt;",
+    "&amp;quot;",
     '   "quoted after spaces',
+)
+TAG_MESSAGE = "A tag can't contain commas, double quotes, < or >, typed or encoded"
+KANBAN_MESSAGE = (
+    "A Kanban column name, or an option of the field a board groups by, "
+    "can't contain double quotes, < or >, typed or encoded"
 )
 # What the write paths are refused with: a quote, a character reference
 # (named, numeric, upper case, legacy without a semicolon) and markup.
@@ -62,9 +88,18 @@ class TestIsSafeLabel(FrappeTestCase):
                 self.assertFalse(is_safe_label(value, allow_comma=False))
 
     def test_commas_refused_only_when_asked(self):
-        self.assertTrue(is_safe_label("a,b"))
-        self.assertFalse(is_safe_label("a,b", allow_comma=False))
+        for comma in ("a,b", "a&#44;b", "a&comma;b"):
+            with self.subTest(value=comma):
+                self.assertTrue(is_safe_label(comma))
+                self.assertFalse(is_safe_label(comma, allow_comma=False))
         self.assertTrue(is_safe_label("R&D", allow_comma=False))
+
+    def test_messages(self):
+        for tag, message in ((True, TAG_MESSAGE), (False, KANBAN_MESSAGE)):
+            with self.subTest(tag=tag):
+                with self.assertRaises(frappe.ValidationError) as ctx:
+                    labels._refuse(tag)
+                self.assertEqual(str(ctx.exception), message)
 
 
 class TestTagLabels(FrappeTestCase):
@@ -160,6 +195,39 @@ class TestTagLabels(FrappeTestCase):
         tag = frappe.get_doc("Tag", legacy)
         tag.description = "kept"
         tag.save()
+
+    def tag_link(self, tag):
+        frappe.get_doc({"doctype": "Tag", "name": tag}).insert(ignore_if_duplicate=True)
+        return frappe.get_doc(
+            {
+                "doctype": "Tag Link",
+                "document_type": "HD Ticket",
+                "document_name": self.ticket.name,
+                "tag": tag,
+            }
+        ).insert(ignore_permissions=True)
+
+    def test_a_tag_link_changed_to_a_bad_tag_is_refused(self):
+        link = self.tag_link("labels-link")
+        legacy = 'legacy-link" onmouseover="alert(1)'
+        frappe.get_doc({"doctype": "Tag", "name": legacy}).db_insert()
+        link.tag = legacy
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            link.save(ignore_permissions=True)
+        self.assertEqual(str(ctx.exception), TAG_MESSAGE)
+        self.assertEqual(
+            frappe.db.get_value("Tag Link", link.name, "tag"), "labels-link"
+        )
+
+    def test_a_legacy_tag_link_saves_unchanged(self):
+        link = self.tag_link("labels-legacy-link")
+        legacy = "&lt;legacy-link&gt;"
+        frappe.get_doc({"doctype": "Tag", "name": legacy}).db_insert()
+        frappe.db.set_value("Tag Link", link.name, "tag", legacy, update_modified=False)
+        link = frappe.get_doc("Tag Link", link.name)
+        link.title = "kept"
+        link.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("Tag Link", link.name, "title"), "kept")
 
     def test_legit_tags_are_kept_as_typed(self):
         for label in ("R&D", "Dean's office", "Q & A", "a=b"):
@@ -311,6 +379,136 @@ class TestKanbanColumnLabels(FrappeTestCase):
         # A new bad column on the same board is still refused
         with self.assertRaises(frappe.ValidationError):
             as_user(AGENT, kanban_board.add_column, "labels legacy", 'x"y')
+
+    def column_row(self, board_name, column_name):
+        return frappe.get_all(
+            "Kanban Board Column",
+            filters={"parent": board_name, "column_name": column_name},
+            pluck="name",
+        )[0]
+
+    def test_a_column_saved_on_its_own(self):
+        # Not through its board, whose save runs no child hooks
+        self.make_board("labels standalone")
+        row = frappe.get_doc(
+            "Kanban Board Column", self.column_row("labels standalone", "Open")
+        )
+        row.column_name = 'x" onmouseover="alert(1)'
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            row.save(ignore_permissions=True)
+        self.assertEqual(str(ctx.exception), KANBAN_MESSAGE)
+        with self.assertRaises(frappe.ValidationError):
+            frappe.get_doc(
+                {
+                    "doctype": "Kanban Board Column",
+                    "parent": "labels standalone",
+                    "parenttype": "Kanban Board",
+                    "parentfield": "columns",
+                    "column_name": "&lt;b&gt;",
+                }
+            ).insert(ignore_permissions=True)
+        # A legacy name saves unchanged, and can be renamed to a safe one
+        legacy = 'Closed" onmouseover="alert(1)'
+        name = self.column_row("labels standalone", "Closed")
+        frappe.db.set_value("Kanban Board Column", name, "column_name", legacy)
+        row = frappe.get_doc("Kanban Board Column", name)
+        row.indicator = "Red"
+        row.save(ignore_permissions=True)
+        row.column_name = "Fees&times"
+        row.save(ignore_permissions=True)
+        self.assertEqual(
+            frappe.db.get_value("Kanban Board Column", name, "column_name"),
+            "Fees&times",
+        )
+
+    def test_names_are_checked_before_the_stored_board(self):
+        name = self.make_board("labels first")["name"]
+        doc = frappe.get_doc("Kanban Board", name)
+        doc.append("columns", {"column_name": "R&D"})
+        with patch.object(
+            labels.frappe, "get_all", wraps=frappe.get_all
+        ) as get_all:
+            labels.check_kanban_columns(doc)
+            get_all.assert_not_called()
+            doc.append("columns", {"column_name": 'x"y'})
+            with self.assertRaises(frappe.ValidationError):
+                labels.check_kanban_columns(doc)
+            get_all.assert_called_once()
+
+    def test_options_of_a_field_a_board_groups_by(self):
+        self.make_board("labels select")
+        bad = 'Open\nClosed\nCancelled\nx" onmouseover="alert(1)'
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            frappe.make_property_setter(
+                {
+                    "doctype": "ToDo",
+                    "fieldname": "status",
+                    "property": "options",
+                    "value": bad,
+                    "property_type": "Text",
+                }
+            )
+        self.assertEqual(str(ctx.exception), KANBAN_MESSAGE)
+        self.assertFalse(
+            frappe.db.exists(
+                "Property Setter",
+                {"doc_type": "ToDo", "field_name": "status", "value": bad},
+            )
+        )
+        # A custom Select field a board groups by
+        insert_as(AGENT, board("labels custom", (), field_name="labels_stage"))
+        custom = frappe.get_doc(
+            {
+                "doctype": "Custom Field",
+                "dt": "ToDo",
+                "fieldname": "labels_stage",
+                "fieldtype": "Select",
+                "options": "New\n&lt;b&gt;",
+            }
+        )
+        with self.assertRaises(frappe.ValidationError):
+            labels.check_select_options(custom)
+
+    def test_other_options_are_not_restricted(self):
+        self.make_board("labels select other")
+
+        def setter(fieldname, prop, value):
+            return frappe.get_doc(
+                {
+                    "doctype": "Property Setter",
+                    "doctype_or_field": "DocField",
+                    "doc_type": "ToDo",
+                    "field_name": fieldname,
+                    "property": prop,
+                    "value": value,
+                }
+            )
+
+        allowed = (
+            # Safe options on the board's field
+            setter("status", "options", "Open\nClosed\nFees&times\nR&D"),
+            # Not options, or not a field a board groups by
+            setter("status", "label", 'Status "quoted"'),
+            setter("priority", "options", 'High\nx"y'),
+            frappe.get_doc(
+                {
+                    "doctype": "Custom Field",
+                    "dt": "ToDo",
+                    "fieldname": "status",
+                    "fieldtype": "Data",
+                    "options": 'x"y',
+                }
+            ),
+        )
+        for doc in allowed:
+            with self.subTest(doctype=doc.doctype, field=doc.get("field_name")):
+                labels.check_select_options(doc)
+        # Install, migrate, patches and fixtures write options unchecked
+        frappe.flags.in_migrate = True
+        try:
+            labels.check_select_options(setter("status", "options", 'x"y'))
+        finally:
+            frappe.flags.in_migrate = False
 
     def test_quick_kanban_board(self):
         doc = as_user(
