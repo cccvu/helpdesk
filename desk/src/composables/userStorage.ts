@@ -4,10 +4,14 @@ import { useStorage } from "@vueuse/core";
  * shift handover. Reads the session cookie, not the auth store — this runs at
  * module load, before pinia exists. */
 export function userStorage<T>(key: string, fallback: T) {
-  return useStorage<T>(`${key}:${sessionUserId()}`, fallback);
+  return useStorage<T>(userKey(key), fallback);
 }
 
-function sessionUserId(): string {
+export function userKey(key: string): string {
+  return `${key}:${sessionUserId()}`;
+}
+
+export function sessionUserId(): string {
   const cookies = new URLSearchParams(document.cookie.split("; ").join("&"));
   return cookies.get("user_id") || "guest";
 }

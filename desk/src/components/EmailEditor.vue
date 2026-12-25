@@ -237,6 +237,7 @@ import {
   uploadFunction,
   validateEmailWithZod,
 } from "@/utils";
+import { userStorage } from "@/composables/userStorage";
 import { useStorage } from "@vueuse/core";
 import {
   FileUploader,
@@ -310,7 +311,7 @@ function focusEditorAtStart() {
   }, 0);
 }
 
-const cachedEmail = useStorage<null | string>(
+const cachedEmail = userStorage<null | string>(
   "emailBoxContent" + props.ticketId,
   null
 );
@@ -326,7 +327,7 @@ function isOnlySignature(content: string | null) {
 
 const userResource = getUserEmailInfo();
 
-const quotedContent = useStorage<null | string>(
+const quotedContent = userStorage<null | string>(
   "quotedEmailBoxContent" + props.ticketId,
   null
 );

@@ -97,6 +97,7 @@ import { AttachmentList } from "@/components/";
 import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
 import { AttachmentIcon } from "@/components/icons/";
 import { useTyping } from "@/composables/realtime";
+import { userKey, userStorage } from "@/composables/userStorage";
 import { useAgentStore } from "@/stores/agent";
 import { useAuthStore } from "@/stores/auth";
 import {
@@ -105,7 +106,6 @@ import {
   removeAttachmentFromServer,
   uploadFunction,
 } from "@/utils";
-import { useStorage } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
 const { updateOnboardingStep } = useOnboarding("helpdesk");
@@ -137,7 +137,7 @@ const props = defineProps({
 
 const emit = defineEmits(["submit", "discard"]);
 
-const newComment = useStorage("commentBoxContent" + props.ticketId, null);
+const newComment = userStorage("commentBoxContent" + props.ticketId, null);
 
 // Mentions as a reactive getter so the `@` list stays in sync as agents load.
 const extensions = buildEditorExtensions({
@@ -218,7 +218,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cleanup();
   if (isContentEmpty(newComment.value)) {
-    localStorage.removeItem("commentBoxContent" + props.ticketId);
+    localStorage.removeItem(userKey("commentBoxContent" + props.ticketId));
   }
 });
 

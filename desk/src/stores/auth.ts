@@ -1,4 +1,5 @@
 import { LOGIN_PAGE, router } from "@/router";
+import { clearUserCache } from "@/userCache";
 import { call, createResource } from "frappe-ui";
 import { defineStore } from "pinia";
 import { computed, ComputedRef, Ref, ref } from "vue";
@@ -73,9 +74,11 @@ export const useAuthStore = defineStore("auth", () => {
 
   function logout() {
     user.value = null;
-    call(URI_LOGOUT).then(() => {
-      window.location.href = LOGIN_PAGE;
-    });
+    call(URI_LOGOUT)
+      .then(clearUserCache)
+      .then(() => {
+        window.location.href = LOGIN_PAGE;
+      });
   }
 
   return {
