@@ -30,6 +30,8 @@ class HDAgent(Document):
                     self.user,
                     {
                         "first_name": agent_name[0],
+                        # cleared so the User's full name matches agent_name
+                        "middle_name": "",
                         "last_name": " ".join(agent_name[1:]),
                     },
                 )
