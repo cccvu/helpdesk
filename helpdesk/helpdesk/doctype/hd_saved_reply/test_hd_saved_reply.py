@@ -694,5 +694,29 @@ class TestHDSavedReply(FrappeTestCase):
         )
         self.assertEqual(self.stored(reply.name).message, "By manager")
 
+    def test_invalid_action_message_escapes_what_it_echoes(self):
+        # The desk renders the error as HTML
+        cases = (
+            ("Add Tag", 'x"<b>y</b>', "x&quot;&lt;b&gt;y&lt;/b&gt;"),
+            ('<img src=x onerror="1">', "v", "&lt;img src=x onerror=&quot;1&quot;&gt;"),
+        )
+        for action_type, value, escaped in cases:
+            with self.subTest(action_type=action_type):
+                doc = frappe.get_doc(
+                    {
+                        "doctype": "HD Saved Reply",
+                        "title": "Escaped Action",
+                        "message": "Test",
+                        "scope": "Global",
+                        "actions": [{"action_type": action_type, "value": value}],
+                    }
+                )
+                with self.assertRaises(frappe.ValidationError) as ctx:
+                    doc.insert(ignore_permissions=True)
+                message = str(ctx.exception)
+                self.assertIn(escaped, message)
+                self.assertNotIn("<", message)
+                self.assertNotIn('"', message)
+
     def tearDown(self):
         frappe.set_user("Administrator")

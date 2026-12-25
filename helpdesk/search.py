@@ -3,6 +3,7 @@
 
 from __future__ import unicode_literals
 
+import html
 import json
 import re
 from contextlib import suppress
@@ -29,6 +30,9 @@ if TYPE_CHECKING:
     from helpdesk.helpdesk.doctype.hd_settings.hd_settings import HDSettings
 
 NUM_RESULTS = 5
+# Private-use characters mark the matches, so a snippet can be escaped before
+# they become <b> tags. They are dropped from indexed text (strip_highlight_tags).
+HIGHLIGHT_TAGS = ("\ue000", "\ue001")
 
 STOPWORDS = [
     "a",
@@ -90,6 +94,21 @@ def get_synonym_words() -> list[str]:
         "HD Synonyms", ["name"], as_list=True
     )
     return [r[0] for r in ret]
+
+
+def strip_highlight_tags(text: str | None) -> str:
+    """text without the HIGHLIGHT_TAGS characters, which escape_snippet would
+    otherwise turn into stray <b> and </b> tags in a snippet."""
+    text = cstr(text)
+    for tag in HIGHLIGHT_TAGS:
+        text = text.replace(tag, "")
+    return text
+
+
+def escape_snippet(snippet: str) -> str:
+    """A highlighted snippet as HTML: its text escaped, its matches in <b>."""
+    start, end = HIGHLIGHT_TAGS
+    return html.escape(snippet).replace(start, "<b>").replace(end, "</b>")
 
 
 class Search:
@@ -159,7 +178,8 @@ class Search:
         query = self.clean_query(query)
         query = Query(query).paging(start, page_length)
         if highlight:
-            query = query.highlight()
+            # Only the description is rendered as HTML.
+            query = query.highlight(fields=["description"], tags=HIGHLIGHT_TAGS)
 
         query.summarize(fields=["description"])
         query.scorer("DISMAX")
@@ -173,6 +193,8 @@ class Search:
             id = doc.id.split(":", 1)[1]
             _doc = frappe._dict(doc.__dict__)
             _doc.id = id
+            if highlight and "description" in _doc:
+                _doc.description = escape_snippet(_doc.description)
             _doc.payload = json.loads(doc.payload) if doc.payload else None
             out.docs.append(_doc)
         return out
@@ -253,7 +275,7 @@ class HelpdeskSearch(Search):
                 "doctype": doc.doctype,
                 "name": doc.name,
                 "subject": doc.title,
-                "description": strip_html_tags(doc.content),
+                "description": strip_highlight_tags(strip_html_tags(doc.content)),
                 "headings": doc.headings,
                 "modified": doc.modified,
             }

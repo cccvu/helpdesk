@@ -4,6 +4,7 @@ from unittest import mock
 import frappe
 from frappe.model.docstatus import DocStatus
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils.html_utils import sanitize_html
 
 from helpdesk.extends import document
 from helpdesk.extends.document import (
@@ -532,6 +533,64 @@ class TestDropMarkupData(FrappeTestCase):
             self.assertIs(drop_markup_data(html), html)
         scanned = sum(len(call.args[0]) for call in pattern.search.call_args_list)
         self.assertLessEqual(scanned, len(text))
+
+    def test_html_that_never_settles_is_stored_with_every_tag_escaped(self) -> None:
+        html = '<p><img src="x" alt="a">hi</p>'
+        with mock.patch.object(document, "_defuse", return_value=True):
+            cleaned = drop_markup_data(html)
+        self.assertEqual(
+            cleaned, sanitize_html(html, always_sanitize=True, disallowed_tags="*")
+        )
+        self.assertNotIn("<", cleaned)
+
+    def test_an_inserted_comment_is_stored_sanitized(self) -> None:
+        # Comment.validate keeps the mention class, so only the hook drops it.
+        self.addCleanup(frappe.db.rollback)
+        ticket = make_ticket(subject="comment insert")
+        comment = frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "HD Ticket",
+                "reference_name": ticket.name,
+                "content": f'<p><img src="x" onerror="alert(1)"></p>{MENTION_TEXT}',
+            }
+        ).insert(ignore_permissions=True)
+        stored = frappe.db.get_value("Comment", comment.name, "content")
+        self.assertNotIn('onerror="', stored)
+        self.assertNotIn("mention", stored)
+        self.assertIn('<img src="x">', stored)
+        self.assertIn(ENCODED_IMG, stored)
+
+    def test_an_image_source_needs_a_web_scheme(self) -> None:
+        # The editor's image viewer opens a stored src as a link.
+        self.addCleanup(frappe.db.rollback)
+        ticket = make_ticket(subject="image sources")
+        dropped = (
+            "javascript:x()",
+            "JaVaScRiPt:x()",
+            "java&#x09;script:x()",
+            "&#106;avascript:x()",
+            " javascript:x()",
+            "vbscript:x()",
+            "data:text/html;base64,eA==",
+            "data:image/svg+xml;base64,eA==",
+        )
+        kept = ("/files/kept.png", "https://example.com/kept.png")
+        content = "".join(f'<p><img src="{src}"></p>' for src in dropped + kept)
+        comment = frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "HD Ticket",
+                "reference_name": ticket.name,
+                "content": content,
+            }
+        ).insert(ignore_permissions=True)
+        stored = frappe.db.get_value("Comment", comment.name, "content")
+        self.assertEqual(stored.count("src="), len(kept))
+        for src in kept:
+            self.assertIn(f'src="{src}"', stored)
 
     def test_text_without_markup_in_a_mention_or_data_is_kept(self) -> None:
         for html in (

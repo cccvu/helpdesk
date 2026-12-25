@@ -7,6 +7,8 @@ from frappe import _
 from frappe.utils import cstr
 from frappe.utils.html_utils import sanitize_html
 
+from helpdesk.extends.setup_flags import setting_up
+
 # Where a browser starts a tag, an end tag or a comment; any other "<" is text,
 # so plain prose such as "a < b" or "5 > 4" is kept as typed.
 MARKUP = re.compile(r"<[A-Za-z/!?]")
@@ -62,6 +64,9 @@ CONTROLLER_SANITIZED_FIELDS = {("Comment", "content")}
 # values nest a few levels (a workspace block's data), and a depth near the
 # recursion limit would otherwise escape the check.
 MAX_JSON_DEPTH = 32
+
+# The fields that place a child row under its parent document.
+ROW_PARENT = ("parenttype", "parent", "parentfield")
 
 # How bleach.clean, which sanitize_html uses, writes HTML.
 _SERIALIZER_OPTIONS = {
@@ -364,3 +369,63 @@ def _stored_text(df, value):
     if value is None or isinstance(value, list) or df.get("fieldtype") != "Read Only":
         return None
     return cstr(value)
+
+
+def check_row_parent(doc, method=None):
+    """ "*" before_validate: a child row inserted or saved on its own, which
+    runs none of its parent's hooks.
+
+    Frappe checks such a row against the parent it names as saved, and finds
+    that parent through the database, which ignores case, accents and trailing
+    spaces. So a row naming its parent doctype in another spelling would be
+    checked against the real parent while skipping any rule that compares the
+    name, and a stored row could be moved off a parent the user can't write
+    onto one they can. A parenttype that matches a DocType must now be exactly
+    its name, and only a System Manager may move a stored row to another
+    parent (Frappe's own forms never move a row).
+
+    Drop this once Frappe checks a row's stored parent, and refuses a parent
+    type that isn't the DocType's exact name, when the row is saved on its own.
+    """
+    if not doc.meta.istable or setting_up():
+        return
+    check_exact_parenttype(doc)
+    stored = stored_row_parent(doc)
+    moved = stored and any(
+        str(stored[field] or "") != str(doc.get(field) or "") for field in ROW_PARENT
+    )
+    if moved and "System Manager" not in frappe.get_roles():
+        frappe.throw(
+            _("Only a System Manager can move a row to another document"),
+            frappe.PermissionError,
+        )
+
+
+def check_exact_parenttype(doc):
+    """Refuse a child row whose parenttype the database matches to a DocType
+    it isn't exactly the name of. A parenttype that names no DocType (such as
+    DefaultValue's "__default") has no parent rule to skip, and is left alone."""
+    parenttype = doc.get("parenttype")
+    if not parenttype:
+        return
+    resolved = parent_doctype(parenttype)
+    if not isinstance(parenttype, str) or (resolved and resolved != parenttype):
+        frappe.throw(
+            _("A row's parent document type must be the exact name of a DocType"),
+            frappe.PermissionError,
+        )
+
+
+def parent_doctype(parenttype):
+    """The DocType a parenttype value resolves to as the database matches it
+    (ignoring case, accents and trailing spaces), or None."""
+    if not parenttype or not isinstance(parenttype, str):
+        return None
+    return frappe.db.get_value("DocType", parenttype, "name")
+
+
+def stored_row_parent(doc):
+    """A stored child row's ROW_PARENT values as a dict, or None for a new row."""
+    if not doc.name:
+        return None
+    return frappe.db.get_value(doc.doctype, doc.name, list(ROW_PARENT), as_dict=True)

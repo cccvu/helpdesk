@@ -14,10 +14,10 @@
  * the v15 function with escaping added (markup, colours and translations
  * otherwise unchanged) or a wrapper that escapes a shallow copy of a
  * template's data. Every piece installs under a guard: if its target is
- * missing, its name is recorded in `frappe.ccc_escapes.missing` and logged
+ * missing, its name is recorded in `frappe.v15_escapes.missing` and logged
  * with `console.error`; installed pieces are recorded in
- * `frappe.ccc_escapes.installed` and the replacement carries
- * `__ccc_escaped = true`, so loading this file twice changes nothing.
+ * `frappe.v15_escapes.installed` and the replacement carries
+ * `__v15_escaped = true`, so loading this file twice changes nothing.
  *
  * Upstream status, per piece (drop each once the pinned Frappe v15 escapes
  * it; a bump that changes a copied or wrapped piece must re-sync or drop it,
@@ -52,11 +52,11 @@
   "use strict";
 
   if (typeof frappe === "undefined") {
-    console.error("[ccc-desk] escaping shim: frappe missing");
+    console.error("[frappe_v15_escapes] escaping shim: frappe missing");
     return;
   }
 
-  const state = (frappe.ccc_escapes = frappe.ccc_escapes || {
+  const state = (frappe.v15_escapes = frappe.v15_escapes || {
     installed: [],
     missing: [],
   });
@@ -67,7 +67,7 @@
 
   function report_missing(name) {
     record(state.missing, name);
-    console.error(`[ccc-desk] escaping shim: ${name} missing`);
+    console.error(`[frappe_v15_escapes] escaping shim: ${name} missing`);
   }
 
   // Replace owner[key] with make(original), keeping the property's
@@ -84,12 +84,12 @@
       report_missing(name);
       return;
     }
-    if (original.__ccc_escaped) {
+    if (original.__v15_escaped) {
       record(state.installed, name);
       return;
     }
     const replacement = make(original);
-    replacement.__ccc_escaped = true;
+    replacement.__v15_escaped = true;
     const descriptor = Object.getOwnPropertyDescriptor(owner, key);
     if (descriptor && "value" in descriptor) {
       Object.defineProperty(owner, key, {
@@ -177,7 +177,8 @@
 
   // Frappe v15.121.2, public/js/frappe/list/list_view.js, get_column_html.
   // Change: `value` is escaped in the Select and Link branches' data-filter,
-  // as the default branch already does.
+  // as the default branch already does, and the Select label is translated
+  // before it is escaped, so translations still match.
   install(
     "get_column_html",
     () => frappe.views.ListView.prototype,
@@ -261,11 +262,15 @@
 						${frappe.utils.icon("restriction")}
 					</div>`;
           } else if (df.fieldtype === "Select") {
+            const select_label =
+              typeof value_display === "string"
+                ? frappe.utils.escape_html(__(value_display))
+                : __(_value);
             html = `<span class="filterable indicator-pill ${frappe.utils.guess_colour(
               _value
             )} ellipsis"
 					data-filter="${fieldname},=,${frappe.utils.escape_html(value)}">
-					<span class="ellipsis"> ${__(_value)} </span>
+					<span class="ellipsis"> ${select_label} </span>
 				</span>`;
           } else if (df.fieldtype === "Link") {
             html = `<a class="filterable ellipsis"
@@ -365,7 +370,8 @@
   // escape a shallow copy of the values they write into HTML; the caller's
   // data (the Kanban store, the sidebar stats) keeps raw values. Strings are
   // escaped; null, numbers and booleans pass unchanged, so the templates'
-  // truthiness checks behave as before.
+  // truthiness checks behave as before. A template that translates an escaped
+  // value gets a scoped `__` (translate_raw).
   function escape_value(value) {
     if (
       value == null ||
@@ -390,20 +396,43 @@
     return copy;
   }
 
+  // A `__` for a template's scope (it runs inside `with (data)`): a value
+  // the copy holds escaped is translated raw, then escaped.
+  function translate_raw(raw_by_escaped) {
+    return function (text) {
+      const args = Array.prototype.slice.call(arguments);
+      if (typeof text === "string" && raw_by_escaped.has(text)) {
+        args[0] = raw_by_escaped.get(text);
+        return frappe.utils.escape_html(__.apply(this, args));
+      }
+      return __.apply(this, args);
+    };
+  }
+
   const template_escapes = {
-    // list/list_sidebar_stat.html: stats[i][0] in data-label and the text.
+    // list/list_sidebar_stat.html: stats[i][0] in data-label, and in the
+    // text through __().
     list_sidebar_stat(data) {
       if (!Array.isArray(data.stats)) return data;
       const copy = escape_keys(data, []);
-      copy.stats = data.stats.map((row) =>
-        Array.isArray(row) ? [escape_value(row[0]), ...row.slice(1)] : row
-      );
+      const raw_by_escaped = new Map();
+      copy.stats = data.stats.map((row) => {
+        if (!Array.isArray(row)) return row;
+        const label = escape_value(row[0]);
+        if (typeof row[0] === "string") raw_by_escaped.set(label, row[0]);
+        return [label, ...row.slice(1)];
+      });
+      copy.__ = translate_raw(raw_by_escaped);
       return copy;
     },
-    // views/kanban/kanban_column.html: title in data-column-value, title
-    // and the text.
+    // views/kanban/kanban_column.html: title in data-column-value and
+    // title, and in the text through __().
     kanban_column(data) {
-      return escape_keys(data, ["title"]);
+      const copy = escape_keys(data, ["title"]);
+      if (typeof data.title === "string") {
+        copy.__ = translate_raw(new Map([[copy.title, data.title]]));
+      }
+      return copy;
     },
     // views/kanban/kanban_card.html: title in alt, title and the text;
     // image_url in src.

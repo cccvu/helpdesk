@@ -1,6 +1,6 @@
 import frappe
+from frappe.model import rename_doc as frappe_rename_doc
 from frappe.model.document import Document
-from frappe.model.rename_doc import update_document_title
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.overrides import document
@@ -90,7 +90,7 @@ class TestValidatedRename(FrappeTestCase):
         self.assertTrue(frappe.db.exists("HD Team", target.name))
 
     def test_update_document_title_still_renames(self):
-        name = update_document_title(
+        name = frappe_rename_doc.update_document_title(
             doctype="HD Team", docname=self.team, name="Test Rename Shim Title"
         )
 

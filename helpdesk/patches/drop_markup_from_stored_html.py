@@ -34,6 +34,7 @@ def execute():
     (class='"h4"') are put back too. Only rows whose value changes are
     written, each with what a save would store now, and only if the value is
     still the one read, so an edit made meanwhile by a running release is kept.
+    Single doctypes are skipped.
     Unlike a save, this also cleans cancelled and submitted rows: a stored
     value runs wherever it is shown. The modified time is not touched, and a
     second run changes nothing. Rows are read in batches of BATCH_SIZE, and
