@@ -25,6 +25,24 @@ export const FieldAutocompleteSuggestionKey = new PluginKey<any>(
 
 const ticketMeta = getMeta("HD Ticket");
 
+// Left out of the menu: fields a saved reply never fills (no value, the
+// ticket's access key) and, below, any above permission level 0, which only
+// some agents can read.
+const UNFILLED_FIELDTYPES = [
+  "Section Break",
+  "Column Break",
+  "Tab Break",
+  "Attachment Gallery",
+  "HTML",
+  "Table",
+  "Table MultiSelect",
+  "Button",
+  "Image",
+  "Fold",
+  "Heading",
+];
+const UNFILLED_FIELDS = ["key"];
+
 export const FieldAutocomplete = SuggestionExtension.configure<FieldItem>({
   name: "fieldAutocomplete",
   trigger: "{{",
@@ -43,8 +61,9 @@ export const FieldAutocomplete = SuggestionExtension.configure<FieldItem>({
       .getFields()
       .filter(
         (f) =>
-          f.fieldtype !== "Tab Break" &&
-          f.fieldtype !== "Section Break" &&
+          !UNFILLED_FIELDTYPES.includes(f.fieldtype) &&
+          !UNFILLED_FIELDS.includes(f.fieldname) &&
+          !f.permlevel &&
           Boolean(f.label)
       )
       .map((f) => ({ label: f.label, value: f.fieldname }))

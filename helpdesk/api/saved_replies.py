@@ -32,6 +32,13 @@ USER_FIELDS = (
     "mobile_no",
 )
 RICH_TEXT_FIELDTYPES = ("Text Editor", "HTML Editor")
+# A line break or the end of a block, which reads as a space in plain text
+BLOCK_BREAK = re.compile(
+    r"<(?:br|/(?:p|div|li|h[1-6]|tr|td|th|blockquote|pre))\b[^<>]{0,200}>", re.I
+)
+# A tag. `[^<>]` stops at the next `<`, so no run of text is scanned twice,
+# unlike strip_html's `<[^>]*>` on text with many `<` and no `>`.
+TAG = re.compile(r"<[^<>]*>")
 # The ticket's access key is a secret, not reply text
 SECRET_TICKET_FIELDS = ("key",)
 
@@ -82,7 +89,7 @@ def render_saved_reply(message: str | None, ticket) -> str:
             return ""
         text = str(value)
         if fieldtype in RICH_TEXT_FIELDTYPES:
-            text = strip_html(text)
+            text = html_to_text(text)
         # Stored text may already hold entities; escape it exactly once
         return html.escape(html.unescape(text))
 
@@ -96,6 +103,12 @@ def render_saved_reply(message: str | None, ticket) -> str:
         return match.group(0)
 
     return PLACEHOLDER.sub(fill, message)
+
+
+def html_to_text(text: str) -> str:
+    """Rich text as one line of plain text: line breaks and block ends become
+    spaces, so paragraphs stay apart, and every tag is dropped."""
+    return TAG.sub("", BLOCK_BREAK.sub(" ", text)).strip()
 
 
 def serialize_action(action: dict) -> dict:
