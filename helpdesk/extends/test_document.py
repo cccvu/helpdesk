@@ -4,6 +4,7 @@ from unittest import mock
 import frappe
 from frappe.model.docstatus import DocStatus
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils.html_utils import sanitize_html
 
 from helpdesk.extends import document
 from helpdesk.extends.document import (
@@ -513,6 +514,34 @@ class TestDropMarkupData(FrappeTestCase):
             self.assertIs(drop_markup_data(html), html)
         scanned = sum(len(call.args[0]) for call in pattern.search.call_args_list)
         self.assertLessEqual(scanned, len(text))
+
+    def test_html_that_never_settles_is_stored_with_every_tag_escaped(self) -> None:
+        html = '<p><img src="x" alt="a">hi</p>'
+        with mock.patch.object(document, "_defuse", return_value=True):
+            cleaned = drop_markup_data(html)
+        self.assertEqual(
+            cleaned, sanitize_html(html, always_sanitize=True, disallowed_tags="*")
+        )
+        self.assertNotIn("<", cleaned)
+
+    def test_an_inserted_comment_is_stored_sanitized(self) -> None:
+        # Comment.validate keeps the mention class, so only the hook drops it.
+        self.addCleanup(frappe.db.rollback)
+        ticket = make_ticket(subject="comment insert")
+        comment = frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "HD Ticket",
+                "reference_name": ticket.name,
+                "content": f'<p><img src="x" onerror="alert(1)"></p>{MENTION_TEXT}',
+            }
+        ).insert(ignore_permissions=True)
+        stored = frappe.db.get_value("Comment", comment.name, "content")
+        self.assertNotIn('onerror="', stored)
+        self.assertNotIn("mention", stored)
+        self.assertIn('<img src="x">', stored)
+        self.assertIn(ENCODED_IMG, stored)
 
     def test_text_without_markup_in_a_mention_or_data_is_kept(self) -> None:
         for html in (
