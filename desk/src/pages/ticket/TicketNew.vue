@@ -141,6 +141,7 @@ import {
   parseField,
   setupCustomizations,
 } from "@/composables/formCustomisation";
+import { useOnboardingStep } from "@/composables/onboarding";
 import { sanitizePageHtml } from "@/emailHtml";
 import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
@@ -157,7 +158,6 @@ import {
   FormControl,
   usePageMeta,
 } from "frappe-ui";
-import { useOnboarding } from "frappe-ui/frappe";
 import { computed, defineAsyncComponent, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import SearchArticles from "../../components/SearchArticles.vue";
@@ -176,8 +176,8 @@ const props = withDefaults(defineProps<P>(), {
 const route = useRoute();
 const router = useRouter();
 const { $dialog } = globalStore();
-const { updateOnboardingStep } = useOnboarding("helpdesk");
-const { isManager, userId: userID } = useAuthStore();
+const updateOnboardingStep = useOnboardingStep();
+const { userId: userID } = useAuthStore();
 // Pre-filled by the command palette's "Create ticket …" fallback.
 const subject = ref(String(route.query.subject ?? ""));
 const description = ref("");
@@ -281,11 +281,9 @@ const ticket = createResource({
         ticketId: data.name,
       },
     });
-    if (isManager) {
-      updateOnboardingStep("create_first_ticket", true, false, () =>
-        localStorage.setItem("firstTicket", data.name)
-      );
-    }
+    updateOnboardingStep("create_first_ticket", true, false, () =>
+      localStorage.setItem("firstTicket", data.name)
+    );
   },
 });
 

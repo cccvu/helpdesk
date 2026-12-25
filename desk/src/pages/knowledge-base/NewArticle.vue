@@ -75,13 +75,12 @@ import { Breadcrumbs, toast, usePageMeta } from "frappe-ui";
 import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
 import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
 const extensions = buildEditorExtensions();
-import { useOnboarding } from "frappe-ui/frappe";
 import Link from "@/components/frappe-ui/Link.vue";
 import { computed, ref, watch } from "vue";
 import { __ } from "@/translation";
 
 import { LayoutHeader, UserAvatar } from "@/components";
-import { useAuthStore } from "@/stores/auth";
+import { useOnboardingStep } from "@/composables/onboarding";
 import { globalStore } from "@/stores/globalStore";
 import { newArticle } from "@/stores/knowledgeBase";
 import { useUserStore } from "@/stores/user";
@@ -94,8 +93,7 @@ const user = userStore.getUser();
 const { $dialog } = globalStore();
 const router = useRouter();
 const route = useRoute();
-const { updateOnboardingStep } = useOnboarding("helpdesk");
-const { isManager } = useAuthStore();
+const updateOnboardingStep = useOnboardingStep();
 
 const title = ref("");
 const content = ref("");
@@ -116,9 +114,7 @@ function handleCreateArticle() {
     {
       onSuccess: (article: Article) => {
         toast.success(__("Article created successfully."));
-        if (isManager) {
-          updateOnboardingStep("first_article");
-        }
+        updateOnboardingStep("first_article");
         resetState();
         router.push({
           name: "Article",

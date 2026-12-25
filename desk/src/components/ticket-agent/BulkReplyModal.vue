@@ -40,10 +40,10 @@
 
 <script setup lang="ts">
 import CompactEditor from "@/components/CompactEditor.vue";
+import { userStorage } from "@/composables/userStorage";
 import { __ } from "@/translation";
 import { Resource } from "@/types";
 import { uploadFunction } from "@/utils";
-import { useStorage } from "@vueuse/core";
 import { createResource, Dialog, toast, UploadedFile } from "frappe-ui";
 import { ref } from "vue";
 
@@ -56,8 +56,8 @@ const emit = defineEmits<{
   (e: "success"): void;
 }>();
 
-const content = useStorage<string>("bulk-reply", "");
-const attachments = useStorage<UploadedFile[]>("bulk-attachments", []);
+const content = userStorage<string>("bulk-reply", "");
+const attachments = userStorage<UploadedFile[]>("bulk-attachments", []);
 const editorRef = ref<InstanceType<typeof CompactEditor> | null>(null);
 
 const bulkReplyResource: Resource = createResource({

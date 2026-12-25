@@ -222,11 +222,11 @@ import EmailMultiSelect from "@/components/EmailMultiSelect.vue";
 import { createDialog } from "@/components/dialogs";
 import { AttachmentIcon } from "@/components/icons";
 import SavedReplyActions from "@/components/SavedReplyActions/SavedReplyActions.vue";
+import { useOnboardingStep } from "@/composables/onboarding";
 import { useTyping } from "@/composables/realtime";
 import { sanitizeQuotedEmail } from "@/emailHtml";
 import { getUserEmailInfo } from "@/composables/useUserEmailInfo";
 import { replyComposer } from "@/pages/ticket/modalStates";
-import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { RenderedSavedReply } from "@/types";
 import {
@@ -237,6 +237,7 @@ import {
   uploadFunction,
   validateEmailWithZod,
 } from "@/utils";
+import { userStorage } from "@/composables/userStorage";
 import { useStorage } from "@vueuse/core";
 import {
   FileUploader,
@@ -246,7 +247,6 @@ import {
   toast,
 } from "frappe-ui";
 import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
-import { useOnboarding } from "frappe-ui/frappe";
 import {
   computed,
   nextTick,
@@ -295,8 +295,7 @@ const props = defineProps({
 
 const emit = defineEmits(["submit", "discard"]);
 
-const { updateOnboardingStep } = useOnboarding("helpdesk");
-const { isManager } = useAuthStore();
+const updateOnboardingStep = useOnboardingStep();
 const { onUserType, cleanup } = useTyping(props.ticketId);
 
 const extensions = buildEditorExtensions();
@@ -310,7 +309,7 @@ function focusEditorAtStart() {
   }, 0);
 }
 
-const cachedEmail = useStorage<null | string>(
+const cachedEmail = userStorage<null | string>(
   "emailBoxContent" + props.ticketId,
   null
 );
@@ -326,7 +325,7 @@ function isOnlySignature(content: string | null) {
 
 const userResource = getUserEmailInfo();
 
-const quotedContent = useStorage<null | string>(
+const quotedContent = userStorage<null | string>(
   "quotedEmailBoxContent" + props.ticketId,
   null
 );
@@ -475,9 +474,7 @@ const sendMail = createResource({
     resetState();
     emit("submit");
 
-    if (isManager) {
-      updateOnboardingStep("reply_on_ticket");
-    }
+    updateOnboardingStep("reply_on_ticket");
   },
   debounce: 300,
 });

@@ -1,11 +1,12 @@
 import json
 from datetime import timedelta
+from email.utils import getaddresses
 
 import frappe
 from bs4 import BeautifulSoup
 from frappe import _
 from frappe.model.document import get_controller
-from frappe.utils import get_user_info_for_avatar, now_datetime
+from frappe.utils import EMAIL_MATCH_PATTERN, get_user_info_for_avatar, now_datetime
 from frappe.utils.caching import redis_cache
 from pypika import Criterion, Order
 
@@ -38,8 +39,26 @@ def new(doc: dict, attachments: list[dict] = []):
     # raised_by field; anyone else raises it as themselves.
     if not is_agent():
         doc["raised_by"] = frappe.session.user
+    elif doc.get("raised_by"):
+        doc["raised_by"] = requester_address(doc["raised_by"])
     d = frappe.get_doc(doc).insert()
     return d
+
+
+def requester_address(value) -> str:
+    """The one email address in an agent-typed Raised By, without its display name.
+
+    Letter case is kept: Contact and User lookups compare without case.
+    """
+    # bounded before parsing; a valid address is at most 320 characters
+    addresses = (
+        getaddresses([value.strip()])
+        if isinstance(value, str) and len(value) <= 640
+        else []
+    )
+    if len(addresses) != 1 or not EMAIL_MATCH_PATTERN.fullmatch(addresses[0][1]):
+        frappe.throw(_("Raised By must be a single email address."))
+    return addresses[0][1]
 
 
 @frappe.whitelist()

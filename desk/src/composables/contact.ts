@@ -1,3 +1,4 @@
+import { useOnboardingStep } from "@/composables/onboarding";
 import { capture } from "@/telemetry";
 import { __ } from "@/translation";
 import type {
@@ -17,7 +18,6 @@ import {
   createResource,
   toast,
 } from "frappe-ui";
-import { useOnboarding } from "frappe-ui/frappe";
 import { computed, ComputedRef, h, markRaw, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
@@ -474,8 +474,7 @@ function getContactFieldConfig(newDoc: boolean = false): FieldConfigRow[] {
 
 export function useContactInvite() {
   const isLoading = ref(false);
-  // @ts-expect-error
-  const { updateOnboardingStep } = useOnboarding("helpdesk");
+  const updateOnboardingStep = useOnboardingStep();
   async function resendInvite(
     invitationName: string,
     status: string | undefined,

@@ -12,9 +12,8 @@ def sync_agent_name(doc, method=None):
     """
     agent_name = frappe.db.get_value("HD Agent", doc.name, "agent_name")
     if agent_name is not None and agent_name != doc.full_name:
-        frappe.db.set_value(
-            "HD Agent", doc.name, "agent_name", doc.full_name, update_modified=False
-        )
+        # modified moves so an HD Agent form opened before the rename can't save over it
+        frappe.db.set_value("HD Agent", doc.name, "agent_name", doc.full_name)
 
 
 def rename_agent(doc, method=None, old=None, new=None, merge=False):
