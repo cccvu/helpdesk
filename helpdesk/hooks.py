@@ -83,8 +83,10 @@ doc_events = {
         "before_validate": [
             "helpdesk.extends.document.sanitize_html_fields",
             "helpdesk.extends.labels.check_user_tags",
+            "helpdesk.extends.workspace.check_workspace_row",
         ],
         "before_save": "helpdesk.extends.document.sanitize_html_fields",
+        "on_trash": "helpdesk.extends.workspace.check_workspace_row",
     },
     "Assignment Rule": {
         "before_rename": "helpdesk.extends.assignment_rule.on_assignment_rule_before_rename",
@@ -213,6 +215,7 @@ override_whitelisted_methods = {
     # looked up once, for the name a client asks for.
     "frappe.core.api.file.zip_files": "helpdesk.overrides.file.zip_files",
     "frappe.core.doctype.file.file.zip_files": "helpdesk.overrides.file.zip_files",
+    "frappe.desk.doctype.workspace.workspace.duplicate_page": "helpdesk.overrides.workspace.duplicate_page",
 }
 
 # Ticket template options
