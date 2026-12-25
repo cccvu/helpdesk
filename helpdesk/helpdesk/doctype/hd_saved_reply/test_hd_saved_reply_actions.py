@@ -440,12 +440,13 @@ class TestSavedReplyPlaceholders(FrappeTestCase):
 
     def test_rich_text_to_plain_text_is_linear(self):
         # Many `<` with no `>` would make strip_html's `<[^>]*>` rescan the
-        # rest of the text from each one.
-        for text in ("<" * 300_000, "<br" * 100_000, "</p" * 100_000):
+        # rest of the text from each one. These sizes keep such a pattern well
+        # over the limit, yet let it finish in seconds, so the test fails.
+        for text in ("<" * 180_000, "<br" * 60_000, "</p" * 60_000):
             with self.subTest(text=text[:6]):
                 started = time.perf_counter()
                 html_to_text(text)
-                self.assertLess(time.perf_counter() - started, 1.0)
+                self.assertLess(time.perf_counter() - started, 0.5)
 
     def test_user_fields_outside_the_list_are_not_filled(self):
         text = "{{ api_key }} {{ last_ip }} {{ roles }} {{ user_type }}"

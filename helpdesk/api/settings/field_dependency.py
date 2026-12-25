@@ -84,6 +84,9 @@ def create_update_field_dependency(
     script_doc.script = script
     script_doc.save()
 
+    # A disabled script has no field rules: turning it off removes them.
+    if not script_doc.enabled:
+        return
     handle_fields_criteria(
         parent_field, child_field, fields_criteria, old_fields_criteria
     )

@@ -545,6 +545,32 @@ class TestFieldDependencyScripts(FrappeTestCase):
         client_set_value("HD Form Script", TEST_SCRIPT, "enabled", 0)
         self.assertEqual(child_rules(), (None, None))
 
+    def test_saving_a_disabled_dependency_applies_no_child_field_rules(self):
+        def save(criteria, enabled):
+            create_field_dependency(
+                TEST_PARENT, TEST_CHILD, '{"Bug":["A"]}', criteria, enabled
+            )
+
+        any_criteria = json.dumps(ANY_CRITERIA)
+        bug_criteria = json.dumps(
+            {
+                rule: {"enabled": True, "value": [{"label": "Bug", "value": "Bug"}]}
+                for rule in ("display", "mandatory")
+            }
+        )
+        bug_rules = (f"eval:['Bug'].includes(doc.{TEST_PARENT})",) * 2
+
+        save(any_criteria, 0)
+        self.assertEqual(child_rules(), (None, None), "created disabled")
+        save(any_criteria, 1)
+        self.assertEqual(child_rules(), (ANY_EXPRESSION, ANY_EXPRESSION))
+        save(bug_criteria, 0)
+        self.assertEqual(child_rules(), (None, None), "disabled and edited")
+        save(any_criteria, 0)
+        self.assertEqual(child_rules(), (None, None), "edited while disabled")
+        save(bug_criteria, 1)
+        self.assertEqual(child_rules(), bug_rules, "enabled and edited")
+
     def test_turning_a_script_on_regenerates_it(self):
         mapping = json.dumps({'Q"uote': ["A"]})
         criteria = json.dumps(ANY_CRITERIA)
