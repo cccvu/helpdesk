@@ -2,12 +2,14 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 from helpdesk.api.settings.field_dependency import (
     get_fields_criteria,
     handle_fields_criteria,
     handle_form_customization,
+    rebuild_field_dependency_script,
 )
 from helpdesk.utils import capture_event
 
@@ -23,15 +25,28 @@ class HDFormScript(Document):
             return
         if not self.has_value_changed("enabled"):
             return
+        fields = self.get_parent_child_field()
+        if not fields:
+            return
+        parent_field, child_field = fields
 
         if not self.enabled:
-            [_, child_field] = self.get_parent_child_field()
             handle_form_customization(child_field, None, None)
+            return
 
-        if self.enabled:
-            [parent_field, child_field] = self.get_parent_child_field()
-            fields_criteria = get_fields_criteria(self.script)
-            handle_fields_criteria(parent_field, child_field, fields_criteria, {})
+        # Turned on only as the current generator writes it, so a script whose
+        # fields or mapping no longer hold stays off.
+        script = rebuild_field_dependency_script(self.name, self.script)
+        if script is None:
+            frappe.throw(
+                _(
+                    "This field dependency can't be enabled: its fields or mapping are no longer valid. Edit it or delete it."
+                ),
+                frappe.ValidationError,
+            )
+        self.script = script
+        fields_criteria = get_fields_criteria(self.script)
+        handle_fields_criteria(parent_field, child_field, fields_criteria, {})
 
     def get_parent_child_field(self):
         """Returns the child field from the name of the document"""

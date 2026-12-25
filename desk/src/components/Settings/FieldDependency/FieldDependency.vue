@@ -166,7 +166,13 @@ const createUpdateFieldDependency = createResource({
     enabled: state.enabled,
     fields_criteria: JSON.stringify(fieldCriteriaState),
   }),
+  // A refused save is shown by the global error handler.
   onSuccess: () => {
+    toast.success(
+      isNew.value
+        ? __("Field Dependency created successfully")
+        : __("Field Dependency updated successfully")
+    );
     if (!isNew.value) {
       fieldDependency.reload();
       return;
@@ -299,10 +305,6 @@ function handleBackNavigation() {
 function handleSubmit() {
   if (!isDirty.value) return;
   createUpdateFieldDependency.submit();
-  let successMessage = isNew.value
-    ? __("Field Dependency created successfully")
-    : __("Field Dependency updated successfully");
-  toast.success(successMessage);
 }
 
 // parent field watcher
