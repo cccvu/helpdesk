@@ -92,9 +92,12 @@ FILTERS = {
     "abs_url": abs_url,
 }
 
-# Bounds for `*` and `**`, which can otherwise build a value large enough to
-# exhaust memory or CPU from a short template (`{{ 'x' * 10**11 }}`).
-MAX_REPEAT_LENGTH = 100_000  # items in a repeated string or list, as range's cap
+# Bounds on one `*` or `**` result, which a short template could otherwise make
+# large enough to exhaust memory or CPU (`{{ 'x' * 10**11 }}`); a template's
+# whole output is not bounded. A `*` result's size is its characters, or its
+# items with each nested string, list or tuple counting its length.
+MAX_REPEAT_LENGTH = 100_000  # as range's cap
+SEQUENCE_TYPES = (str, bytes, list, tuple)
 MAX_INT_BITS = 4096  # bits in an integer product or power
 
 _environment = None
@@ -106,17 +109,24 @@ def translate(message, context=None):
     return frappe._(cstr(message), context=None if context is None else cstr(context))
 
 
+def repeat_unit_size(sequence) -> int:
+    """The size of one copy of `sequence` in a `*`, as MAX_REPEAT_LENGTH counts
+    it: a nested string, list or tuple, one level down, counts its length (an
+    empty one still counts 1, as it is still an item)."""
+    if isinstance(sequence, (str, bytes)):
+        return len(sequence)
+    return sum(max(len(i), 1) if isinstance(i, SEQUENCE_TYPES) else 1 for i in sequence)
+
+
 def check_binop(operator: str, left, right) -> None:
-    """Refuse a `*` or `**` whose result would exceed MAX_REPEAT_LENGTH items
-    or MAX_INT_BITS bits, before Python builds it."""
+    """Refuse a `*` or `**` whose result would exceed MAX_REPEAT_LENGTH or
+    MAX_INT_BITS bits, before Python builds it."""
     from jinja2.exceptions import SecurityError
 
     if operator == "*":
         for sequence, count in ((left, right), (right, left)):
-            if isinstance(sequence, (str, bytes, list, tuple)) and isinstance(
-                count, int
-            ):
-                if len(sequence) * max(count, 0) > MAX_REPEAT_LENGTH:
+            if isinstance(sequence, SEQUENCE_TYPES) and isinstance(count, int):
+                if repeat_unit_size(sequence) * max(count, 0) > MAX_REPEAT_LENGTH:
                     raise SecurityError("repeated sequence is too long")
                 return
         if isinstance(left, int) and isinstance(right, int):

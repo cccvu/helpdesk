@@ -2,16 +2,20 @@
 # See license.txt
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.helpdesk.doctype.hd_settings import hd_settings, helpers
 from helpdesk.helpdesk.doctype.hd_settings.helpers import (
     TEMPLATE_CONTEXTS,
     default_banner_msg,
     get_default_email_content,
     get_rendered_banner_msg,
+    get_sample_ticket,
 )
+from helpdesk.helpdesk.doctype.hd_ticket import hd_ticket
 from helpdesk.test_utils import (
     get_guest_ticket_permissions,
     make_agent,
@@ -19,6 +23,7 @@ from helpdesk.test_utils import (
     make_ticket,
     save_hd_settings_as,
     user_roles,
+    web_form_published,
 )
 
 BANNER_FAILED = "Outside working hours banner could not be rendered"
@@ -215,19 +220,70 @@ class TestHDSettingsTemplates(FrappeTestCase):
     def tearDown(self):
         frappe.set_user("Administrator")
 
-    def test_every_template_field_is_checked(self):
-        self.assertEqual(set(TEMPLATE_CONTEXTS), set(DEFAULT_TEMPLATES))
+    def test_every_changed_template_field_is_checked_with_one_sample(self):
+        """Every field in TEMPLATE_CONTEXTS (which the senders' test pins to
+        what they render) is trial-rendered when it changes, all against one
+        sample ticket."""
+        token = frappe.generate_hash()
+        values = {f: f"<p>{f} {token}</p>" for f in TEMPLATE_CONTEXTS}
+        with (
+            patch.object(
+                hd_settings, "get_sample_ticket", wraps=get_sample_ticket
+            ) as sample,
+            patch.object(
+                hd_settings,
+                "validate_settings_template",
+                wraps=helpers.validate_settings_template,
+            ) as validate,
+        ):
+            save_hd_settings_as("Administrator", **values)
+        self.assertEqual(sample.call_count, 1)
+        self.assertEqual(
+            {c.args[0] for c in validate.call_args_list}, set(TEMPLATE_CONTEXTS)
+        )
+        self.assertEqual(len(validate.call_args_list), len(TEMPLATE_CONTEXTS))
 
     def test_broken_templates_are_refused(self):
         manager = make_agent_manager("templates_manager@manager.test")
         for fieldname in TEMPLATE_CONTEXTS:
             for template in BROKEN_TEMPLATES:
                 with self.subTest(field=fieldname, template=template):
+                    stored = frappe.db.get_single_value("HD Settings", fieldname)
                     with self.assertRaises(frappe.ValidationError):
                         save_hd_settings_as(manager, **{fieldname: template})
-                    self.assertNotEqual(
-                        frappe.db.get_single_value("HD Settings", fieldname), template
+                    self.assertEqual(
+                        frappe.db.get_single_value("HD Settings", fieldname), stored
                     )
+
+    def test_a_refusal_shows_no_real_ticket_data(self):
+        """Templates trial-render against a blank ticket, so an error that
+        quotes a value never quotes a real ticket's."""
+        subject = f"Private subject {frappe.generate_hash()}"
+        ticket = make_ticket(subject=subject)
+        key = str(frappe.db.get_value("HD Ticket", ticket.name, "key"))
+        self.assertTrue(key)
+        for template, shown in (
+            ("{{ {}[doc.key].x }}", "sample"),
+            ("{{ {}[doc.subject].x }}", "None"),
+            ("{{ {}[doc.name ~ doc.key].x }}", "1sample"),
+        ):
+            with self.subTest(template=template):
+                with self.assertRaises(frappe.ValidationError) as refused:
+                    save_hd_settings_as(
+                        "Administrator", acknowledgement_email_content=template
+                    )
+                message = str(refused.exception)
+                self.assertIn(shown, message)
+                self.assertNotIn(key, message)
+                self.assertNotIn(subject, message)
+
+    def test_the_sample_ticket_is_blank(self):
+        make_ticket(subject=f"Private subject {frappe.generate_hash()}")
+        sample = get_sample_ticket()
+        self.assertEqual((sample.name, sample.key), ("1", "sample"))
+        self.assertFalse(sample.subject)
+        self.assertFalse(sample.raised_by)
+        self.assertTrue(sample.creation and sample.opening_date)
 
     def test_default_custom_and_empty_templates_save(self):
         custom = {
@@ -302,3 +358,86 @@ class TestHDSettingsTemplates(FrappeTestCase):
                 get_rendered_banner_msg(ticket.name)["banner_msg"], default
             )
         self.assertEqual(len(new_error_logs(before, BANNER_FAILED)), 1)
+
+
+TEMPLATE_SETTINGS = (
+    "enable_email_ticket_feedback",
+    "send_email_feedback_on_status",
+    "enable_reply_email_via_agent",
+    "reply_via_agent_template_for_all_tickets",
+)
+REPLY_ACCOUNT = "template-context-test@example.com"
+
+
+class TestTemplateContexts(FrappeTestCase):
+    """Each sender renders its template with the variables TEMPLATE_CONTEXTS
+    trial-renders it with, so the save-time check neither refuses a template
+    that would work nor passes one that would fall back when sent."""
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        restore_settings(self, [*TEMPLATE_CONTEXTS, *TEMPLATE_SETTINGS])
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def test_senders_render_each_template_with_its_trial_context(self):
+        # a distinct comment per field tells the renders apart
+        markers = {f"{{# {f} #}}": f for f in TEMPLATE_CONTEXTS}
+        frappe.db.set_single_value(
+            "HD Settings",
+            {
+                **{f: m for m, f in markers.items()},
+                "enable_email_ticket_feedback": 1,
+                "send_email_feedback_on_status": "Closed",
+                "enable_reply_email_via_agent": 1,
+                "reply_via_agent_template_for_all_tickets": 1,
+            },
+        )
+        account = frappe.get_doc(
+            {
+                "doctype": "Email Account",
+                "email_account_name": "Template Context Test",
+                "email_id": REPLY_ACCOUNT,
+                "enable_outgoing": 1,
+                "smtp_server": "smtp.example.com",
+            }
+        ).insert(ignore_if_duplicate=True)
+        ticket = make_ticket(raised_by="requester@example.com")
+        ticket.reload()
+
+        sent = {}
+
+        def record(template, context, **kwargs):
+            if template in markers:
+                sent.setdefault(markers[template], set(context))
+            return ""
+
+        with (
+            patch.object(hd_ticket, "render_data_template", side_effect=record),
+            patch.object(helpers, "render_data_template", side_effect=record),
+            patch("frappe.sendmail"),
+            web_form_published(hd_ticket.FEEDBACK_WEB_FORM, True),
+        ):
+            ticket.send_acknowledgement_email()
+            ticket._reply_to_address(None)
+            with patch.object(
+                ticket,
+                "get_assigned_agents",
+                return_value=[frappe._dict(name="agent@example.com")],
+            ):
+                ticket.send_reply_email_to_agent("<p>Update</p>")
+            ticket.reply_via_agent(
+                message="<p>Reply</p>",
+                to="requester@example.com",
+                from_email={"email_account": account.name, "email_id": REPLY_ACCOUNT},
+            )
+            ticket._doc_before_save = frappe.get_doc("HD Ticket", ticket.name)
+            ticket.status = "Closed"
+            ticket.handle_email_feedback()
+            get_rendered_banner_msg(ticket.name)
+
+        sample = get_sample_ticket()
+        self.assertEqual(
+            sent, {f: set(build(sample)) for f, build in TEMPLATE_CONTEXTS.items()}
+        )

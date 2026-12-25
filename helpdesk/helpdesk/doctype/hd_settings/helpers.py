@@ -154,17 +154,15 @@ def get_banner_context(ticket: dict, next_working_day_dt) -> dict:
     }
 
 
-def get_sample_ticket() -> dict:
-    """The latest ticket's data, or a new ticket's, to trial-render templates."""
-    name = frappe.get_all("HD Ticket", order_by="creation desc", limit=1, pluck="name")
-    if name:
-        return frappe.get_doc("HD Ticket", name[0]).as_dict()
+def get_sample_ticket() -> frappe._dict:
+    """A blank ticket to trial-render templates with. Never a real ticket: a
+    refusal quotes the error, and a template can put field values into one."""
     ticket = frappe.new_doc("HD Ticket").as_dict()
     now = now_datetime()
     ticket.update(
         name="1", creation=now, modified=now, opening_date=now.date(), key="sample"
     )
-    return ticket
+    return frappe._dict(ticket)
 
 
 # The context each settings template is rendered with, as its sender builds it.
@@ -191,12 +189,15 @@ TEMPLATE_CONTEXTS = {
 }
 
 
-def validate_settings_template(fieldname: str, template: str | None):
-    """Refuse a template in HD Settings' `fieldname` that would not render, and
-    so would be replaced by its default when used."""
+def validate_settings_template(
+    fieldname: str, template: str | None, sample: dict | None = None
+):
+    """Refuse a template in HD Settings' `fieldname` that would not render with
+    `sample` (get_sample_ticket's by default), and so would be replaced by its
+    default when used."""
     if is_email_content_empty(template):
         return
-    context = TEMPLATE_CONTEXTS[fieldname](frappe._dict(get_sample_ticket()))
+    context = TEMPLATE_CONTEXTS[fieldname](sample or get_sample_ticket())
     error = template_error(template, context)
     if error:
         frappe.throw(

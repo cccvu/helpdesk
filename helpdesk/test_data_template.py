@@ -14,6 +14,7 @@ from helpdesk.data_template import (
     MAX_REPEAT_LENGTH,
     PLAIN_TYPES,
     UTILS,
+    check_binop,
     get_environment,
     render_data_template,
     template_error,
@@ -363,6 +364,13 @@ class TestDataTemplate(FrappeTestCase):
             ("{{ ([0] * 3) | length }}", "3"),
             ("{{ doc.n * 2 }}", "8"),
             (f"{{{{ ('x' * {MAX_REPEAT_LENGTH}) | length }}}}", str(MAX_REPEAT_LENGTH)),
+            ("{{ (['ab'] * 3) | join }}", "ababab"),
+            ("{{ ([[1, 2], 3] * 2) | length }}", "4"),
+            ("{{ ([[]] * 3) | length }}", "3"),
+            (
+                f"{{{{ (['x' * 100] * {MAX_REPEAT_LENGTH // 100}) | length }}}}",
+                str(MAX_REPEAT_LENGTH // 100),
+            ),
         ):
             with self.subTest(template=template):
                 self.assertEqual(self.render(template, {"doc": {"n": 4}}), expected)
@@ -380,10 +388,33 @@ class TestDataTemplate(FrappeTestCase):
             f"{{{{ 2 ** {MAX_INT_BITS + 1} }}}}",
             f"{{% set n = 2 ** {MAX_INT_BITS // 2 - 48} %}}{{{{ n * n * n }}}}",
             "{% set n = 'x' * 50000 %}{{ n * 3 }}",
+            # a list of long strings, which a join or its text would spell out
+            "{{ ['x' * 100000] * 100000 }}",
+            "{{ (['x' * 100000] * 100000) | join }}",
+            "{{ ([('x' * 100000)] * 100000) | join }}",
+            "{{ (('x' * 100000,) * 100000) | join }}",
+            "{{ [[0] * 100000] * 100000 }}",
+            f"{{{{ ['x' * 101] * {MAX_REPEAT_LENGTH // 100} }}}}",
+            "{{ [[]] * 10**9 }}",
         ):
             with self.subTest(template=template):
                 self.assertEqual(self.render(template, {}), FALLBACK)
                 self.assertTrue(template_error(template, {}))
+
+    def test_a_repeat_counts_nested_sequences(self):
+        from jinja2.exceptions import SecurityError
+
+        for left, right in (
+            (["x" * MAX_REPEAT_LENGTH], 2),
+            (2, ("x" * MAX_REPEAT_LENGTH,)),
+            ([[0] * MAX_REPEAT_LENGTH], 2),
+            ([b"x" * 2, "y" * 2], MAX_REPEAT_LENGTH // 4 + 1),
+        ):
+            with self.subTest(left=type(left), right=type(right)):
+                with self.assertRaises(SecurityError):
+                    check_binop("*", left, right)
+        check_binop("*", ["x" * MAX_REPEAT_LENGTH], 1)
+        check_binop("*", [b"x" * 2, "y" * 2], MAX_REPEAT_LENGTH // 4)
 
     def test_a_failed_template_renders_the_default_with_the_context(self):
         rendered = self.render(

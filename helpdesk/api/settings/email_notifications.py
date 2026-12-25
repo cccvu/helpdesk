@@ -115,8 +115,11 @@ def get_data(notification: str):
 def set_common_settings(
     enabled_field_name: str, enabled: bool, content_field_name: str, content: str
 ):
-    # these writes skip HD Settings' validate, so check the template here too
-    validate_settings_template(content_field_name, content)
+    # These writes skip HD Settings' validate, so check the template here too,
+    # and like it only when changed: an unchanged one must not block turning
+    # its mail off.
+    if content != frappe.db.get_single_value("HD Settings", content_field_name):
+        validate_settings_template(content_field_name, content)
     frappe.db.set_single_value(
         "HD Settings",
         enabled_field_name,

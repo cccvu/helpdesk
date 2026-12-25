@@ -13,6 +13,7 @@ from frappe.utils import strip_html
 
 from helpdesk.helpdesk.doctype.hd_settings.helpers import (
     TEMPLATE_CONTEXTS,
+    get_sample_ticket,
     validate_settings_template,
 )
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
@@ -120,9 +121,12 @@ class HDSettings(Document):
     def validate_templates(self):
         """Refuse a changed template that would fall back to its default when
         used: it renders with data only (see helpdesk.data_template)."""
-        for fieldname in TEMPLATE_CONTEXTS:
-            if self.has_value_changed(fieldname):
-                validate_settings_template(fieldname, self.get(fieldname))
+        changed = [f for f in TEMPLATE_CONTEXTS if self.has_value_changed(f)]
+        if not changed:
+            return
+        sample = get_sample_ticket()
+        for fieldname in changed:
+            validate_settings_template(fieldname, self.get(fieldname), sample)
 
     @property
     def hd_search(self):

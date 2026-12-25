@@ -20,17 +20,17 @@ FIELDS = {
 }
 
 
-def update(fieldname: str, content: str):
+def update(fieldname: str, content: str, enabled: bool = True):
     """Save `content` for `fieldname` the way the email settings page does."""
     if fieldname == "acknowledgement_email_content":
-        return update_acknowledgement(enabled=True, content=content)
+        return update_acknowledgement(enabled=enabled, content=content)
     if fieldname == "reply_email_to_agent_content":
-        return update_reply_to_agents(enabled=True, content=content)
+        return update_reply_to_agents(enabled=enabled, content=content)
     if fieldname == "reply_via_agent_email_content":
-        return update_reply_via_agent(enabled=True, content=content)
+        return update_reply_via_agent(enabled=enabled, content=content)
     return update_share_feedback(
         ticket_status={"label": "Closed", "value": "Closed"},
-        enabled=True,
+        enabled=enabled,
         content=content,
     )
 
@@ -61,6 +61,37 @@ class TestEmailNotificationTemplates(FrappeTestCase):
                     self.assertFalse(
                         frappe.db.get_single_value("HD Settings", enabled_field)
                     )
+
+    def test_an_unchanged_failing_template_can_be_turned_off(self):
+        """The settings page sends the stored content with every change, so a
+        stored template that would not render must not block turning it off."""
+        for fieldname, (enabled_field, _) in FIELDS.items():
+            with self.subTest(field=fieldname):
+                frappe.db.set_single_value(
+                    "HD Settings", {fieldname: "{{ 1/0 }}", enabled_field: 1}
+                )
+                update(fieldname, "{{ 1/0 }}", enabled=False)
+                self.assertFalse(
+                    frappe.db.get_single_value("HD Settings", enabled_field)
+                )
+                self.assertEqual(
+                    frappe.db.get_single_value("HD Settings", fieldname), "{{ 1/0 }}"
+                )
+
+    def test_a_changed_failing_template_is_still_refused(self):
+        for fieldname, (enabled_field, _) in FIELDS.items():
+            with self.subTest(field=fieldname):
+                frappe.db.set_single_value(
+                    "HD Settings", {fieldname: "{{ 1/0 }}", enabled_field: 1}
+                )
+                with self.assertRaises(frappe.ValidationError):
+                    update(fieldname, "{{ 2/0 }}", enabled=False)
+                self.assertEqual(
+                    frappe.db.get_single_value("HD Settings", fieldname), "{{ 1/0 }}"
+                )
+                self.assertEqual(
+                    frappe.db.get_single_value("HD Settings", enabled_field), 1
+                )
 
     def test_default_custom_and_empty_templates_save(self):
         for fieldname, (_, content_type) in FIELDS.items():
