@@ -157,6 +157,25 @@ class TestSanitizeHtmlFields(FrappeTestCase):
             frappe.db.get_value("HD Saved Reply", doc.name, "actions"), "[]"
         )
 
+    def test_non_empty_list_value_for_a_controller_converted_field_saves(
+        self,
+    ) -> None:
+        actions = [
+            {"action_type": "Set Priority", "value": "High"},
+            {"action_type": "Add Comment", "value": "<p>Escalated</p>"},
+        ]
+        doc = frappe.get_doc(
+            {
+                "doctype": "HD Saved Reply",
+                "title": "sanitize-hook-list-items-test",
+                "message": COMMENT_SHAPED,
+                "actions": actions,
+            }
+        ).insert(ignore_permissions=True)
+        self.assertInert(frappe.db.get_value("HD Saved Reply", doc.name, "message"))
+        stored = frappe.db.get_value("HD Saved Reply", doc.name, "actions")
+        self.assertEqual(json.loads(stored), actions)
+
     def test_non_string_value_in_a_read_only_field_is_sanitized(self) -> None:
         # A save stores a Read Only field's non-string value as its text
         # (get_valid_dict's cstr), so the hook sanitizes that text too.
