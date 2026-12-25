@@ -167,6 +167,7 @@
 
 <script setup lang="ts">
 import ShortcutKey from "@/components/ShortcutKey.vue";
+import { useScreenSize } from "@/composables/screen";
 import { useShortcut } from "@/composables/shortcuts";
 import { useAgentStatusStore } from "@/stores/agentStatus.ts";
 import { useAuthStore } from "@/stores/auth";
@@ -210,7 +211,11 @@ const props = withDefaults(defineProps<Props>(), {
 
 const { hideLabel, ghost } = props;
 const { isManager } = useAuthStore();
-const { updateOnboardingStep } = useOnboarding("helpdesk");
+const { isMobileView } = useScreenSize();
+// Only managers run the onboarding checklist, and only the desktop sidebar sets
+// it up (Sidebar.vue); marking a step before that throws.
+const onboarding =
+  isManager && !isMobileView.value ? useOnboarding("helpdesk") : null;
 
 // No ticket in context (bulk assign) means nothing to save to: the picker then
 // just reports its selection through v-model and the parent decides what to do.
@@ -541,8 +546,7 @@ const addAssigneesResource = createResource({
     capture("ticket_assigned", {
       data: { doctype: "HD Ticket", source: "popover" },
     });
-    // Only managers run the onboarding checklist (Sidebar.vue).
-    if (isManager) updateOnboardingStep("assign_to_agent");
+    onboarding?.updateOnboardingStep("assign_to_agent");
   },
 });
 
