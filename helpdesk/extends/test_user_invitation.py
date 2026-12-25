@@ -27,13 +27,17 @@ OFF_SITE = [
 ]
 
 
+INVITEE = "redirect-invitee@example.com"
+STORED_OFF_SITE = ["https://evil.example", "/https://evil.example", "///evil.example"]
+
+
 def make_invitation(redirect_to_path, app_name="helpdesk"):
     # never inserted, so no invitation mail is sent
     return frappe.get_doc(
         {
             "doctype": "User Invitation",
             "app_name": app_name,
-            "email": "redirect-invitee@example.com",
+            "email": INVITEE,
             "roles": [{"role": "Agent"}],
             "redirect_to_path": redirect_to_path,
         }
@@ -93,3 +97,44 @@ class TestKeepRedirectOnSite(FrappeTestCase):
         doc = make_invitation("https://evil.example")
         doc.run_method("validate")
         self.assertEqual(doc.redirect_to_path, "/helpdesk")
+
+    def stored_pending_invitation(self, redirect_to_path):
+        """A pending invitation whose redirect was stored before the hook ran."""
+        frappe.set_user("Administrator")
+        for name in frappe.get_all("User Invitation", {"email": INVITEE}, pluck="name"):
+            frappe.delete_doc("User Invitation", name, force=True)
+        name = make_invitation("/helpdesk").insert().name
+        frappe.db.set_value(
+            "User Invitation", name, "redirect_to_path", redirect_to_path
+        )
+        invitation = frappe.get_doc("User Invitation", name)
+        self.assertEqual(invitation.redirect_to_path, redirect_to_path)
+        return invitation
+
+    def test_expire_normalizes_a_stored_off_site_redirect(self) -> None:
+        for value in STORED_OFF_SITE:
+            with self.subTest(value=value):
+                invitation = self.stored_pending_invitation(value)
+                invitation.expire()
+                stored = frappe.db.get_value(
+                    "User Invitation",
+                    invitation.name,
+                    ["status", "redirect_to_path"],
+                    as_dict=True,
+                )
+                self.assertEqual(stored.status, "Expired")
+                self.assertEqual(stored.redirect_to_path, "/helpdesk")
+
+    def test_cancel_invite_normalizes_a_stored_off_site_redirect(self) -> None:
+        for value in STORED_OFF_SITE:
+            with self.subTest(value=value):
+                invitation = self.stored_pending_invitation(value)
+                self.assertTrue(invitation.cancel_invite())
+                stored = frappe.db.get_value(
+                    "User Invitation",
+                    invitation.name,
+                    ["status", "redirect_to_path"],
+                    as_dict=True,
+                )
+                self.assertEqual(stored.status, "Cancelled")
+                self.assertEqual(stored.redirect_to_path, "/helpdesk")
