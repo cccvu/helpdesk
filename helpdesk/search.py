@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 NUM_RESULTS = 5
 # Private-use characters mark the matches, so a snippet can be escaped before
-# they become <b> tags.
+# they become <b> tags. They are dropped from indexed text (strip_highlight_tags).
 HIGHLIGHT_TAGS = ("\ue000", "\ue001")
 
 STOPWORDS = [
@@ -94,6 +94,15 @@ def get_synonym_words() -> list[str]:
         "HD Synonyms", ["name"], as_list=True
     )
     return [r[0] for r in ret]
+
+
+def strip_highlight_tags(text: str | None) -> str:
+    """text without the HIGHLIGHT_TAGS characters, which escape_snippet would
+    otherwise turn into stray <b> and </b> tags in a snippet."""
+    text = cstr(text)
+    for tag in HIGHLIGHT_TAGS:
+        text = text.replace(tag, "")
+    return text
 
 
 def escape_snippet(snippet: str) -> str:
@@ -266,7 +275,7 @@ class HelpdeskSearch(Search):
                 "doctype": doc.doctype,
                 "name": doc.name,
                 "subject": doc.title,
-                "description": strip_html_tags(doc.content),
+                "description": strip_highlight_tags(strip_html_tags(doc.content)),
                 "headings": doc.headings,
                 "modified": doc.modified,
             }

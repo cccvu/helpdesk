@@ -4,7 +4,13 @@ from unittest import mock
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from helpdesk.search import HIGHLIGHT_TAGS, Search, escape_snippet
+from helpdesk.search import (
+    HIGHLIGHT_TAGS,
+    HelpdeskSearch,
+    Search,
+    escape_snippet,
+    strip_highlight_tags,
+)
 
 START, END = HIGHLIGHT_TAGS
 
@@ -49,3 +55,23 @@ class TestSearchSnippet(FrappeTestCase):
             highlight[: highlight.index("LIMIT")],
             ["HIGHLIGHT", "FIELDS", "1", "description", "TAGS", START, END],
         )
+
+
+class TestIndexedText(FrappeTestCase):
+    def test_highlight_characters_are_dropped_from_indexed_text(self) -> None:
+        self.assertEqual(strip_highlight_tags(f"a{START}b{END}c{END}"), "abc")
+        self.assertEqual(strip_highlight_tags(None), "")
+        search = HelpdeskSearch()
+        article = frappe._dict(
+            doctype="HD Article",
+            name="1#heading",
+            title="Title",
+            content=f"<p>{END}lab{START} notes</p>",
+            headings="heading",
+            modified=None,
+        )
+        with mock.patch.object(search, "add_document") as add:
+            search.index_doc(article)
+        description = add.call_args.args[1]["description"]
+        self.assertEqual(description, "lab notes")
+        self.assertEqual(escape_snippet(description), "lab notes")
