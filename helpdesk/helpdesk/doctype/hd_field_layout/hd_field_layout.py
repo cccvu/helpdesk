@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from helpdesk.utils import is_system_manager
+
 
 class HDFieldLayout(Document):
     def validate(self):
@@ -13,7 +15,7 @@ class HDFieldLayout(Document):
     def validate_user(self):
         """A layout's `user` is whose layout it is: only a System Manager sets
         it for someone else. System-wide layouts keep a blank user."""
-        if "System Manager" in frappe.get_roles():
+        if is_system_manager():
             return
 
         session_user = frappe.session.user

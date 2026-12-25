@@ -1,10 +1,11 @@
-from functools import partial
-
 import frappe
 from frappe import _
-from frappe.utils import get_datetime
+from frappe.utils import escape_html, get_datetime, get_url, now_datetime
 
-from helpdesk.data_template import render_data_template
+from helpdesk.data_template import render_data_template, template_error
+
+# A broken custom banner would otherwise log an error on every customer view.
+BANNER_ERROR_LOG_INTERVAL = 60 * 60
 
 
 def is_email_content_empty(content: str | None) -> bool:
@@ -117,42 +118,91 @@ def get_banner_msg():
 def get_rendered_banner_msg(ticket_id):
     """The outside-hours banner for a ticket, rendered with data only (see
     helpdesk.data_template). A custom message that fails to render is logged
-    against the ticket and the default message is shown instead."""
+    against the ticket (once an hour) and the default message is shown instead."""
     banner_msg = frappe.db.get_single_value(
         "HD Settings", "outside_working_hours_message"
     )
     ticket = frappe.get_doc("HD Ticket", ticket_id).as_dict()
 
-    next_working_day_dt = None
-    next_working_day = None
-    next_working_date = None
-    expected_response = None
-
-    if ticket.get("response_by"):
-        next_working_day_dt = get_datetime(ticket.get("response_by"))
-        next_working_day = next_working_day_dt.strftime("%A, %d %b")
-        next_working_date = next_working_day_dt.strftime("%d %b")
-        expected_response = next_working_day_dt.strftime("%H:%M, %A, %d %b")
-
-    context = {
-        "ticket": ticket,
-        "next_working_daytime": next_working_day_dt,
-        "next_working_day": next_working_day,
-        "next_working_date": next_working_date,
-        "expected_response": expected_response,
-    }
-    render = partial(
-        render_data_template,
-        context=context,
+    response_by = ticket.get("response_by")
+    context = get_banner_context(ticket, response_by and get_datetime(response_by))
+    rendered = render_data_template(
+        banner_msg or default_banner_msg,
+        context,
+        default=default_banner_msg,
         title=_("Outside working hours banner could not be rendered"),
         reference_doctype="HD Ticket",
         reference_name=ticket.name,
+        log_interval=BANNER_ERROR_LOG_INTERVAL,
     )
-
-    rendered = render(banner_msg, fallback=None) if banner_msg else None
-    if rendered is None:
-        rendered = render(default_banner_msg, fallback="")
 
     return {
         "banner_msg": rendered,
     }
+
+
+def get_banner_context(ticket: dict, next_working_day_dt) -> dict:
+    return {
+        "ticket": ticket,
+        "next_working_daytime": next_working_day_dt,
+        "next_working_day": next_working_day_dt
+        and next_working_day_dt.strftime("%A, %d %b"),
+        "next_working_date": next_working_day_dt
+        and next_working_day_dt.strftime("%d %b"),
+        "expected_response": next_working_day_dt
+        and next_working_day_dt.strftime("%H:%M, %A, %d %b"),
+    }
+
+
+def get_sample_ticket() -> dict:
+    """The latest ticket's data, or a new ticket's, to trial-render templates."""
+    name = frappe.get_all("HD Ticket", order_by="creation desc", limit=1, pluck="name")
+    if name:
+        return frappe.get_doc("HD Ticket", name[0]).as_dict()
+    ticket = frappe.new_doc("HD Ticket").as_dict()
+    now = now_datetime()
+    ticket.update(
+        name="1", creation=now, modified=now, opening_date=now.date(), key="sample"
+    )
+    return ticket
+
+
+# The context each settings template is rendered with, as its sender builds it.
+TEMPLATE_CONTEXTS = {
+    "feedback_email_content": lambda doc: {
+        "doc": doc,
+        "url": f"{get_url()}/ticket-feedback/new?key={doc.key}",
+    },
+    "acknowledgement_email_content": lambda doc: {"doc": doc},
+    "reply_email_to_agent_content": lambda doc: {
+        "doc": doc,
+        "message": "<p>Message</p>",
+        "ticket_url": get_url(f"/helpdesk/tickets/{doc.name}"),
+    },
+    "reply_via_agent_email_content": lambda doc: {
+        "doc": doc,
+        "message": "<p>Message</p>",
+        "ticket_url": get_url(f"/helpdesk/my-tickets/{doc.name}"),
+    },
+    "reply_to_template": lambda doc: {"doc": doc},
+    "outside_working_hours_message": lambda doc: get_banner_context(
+        doc, now_datetime()
+    ),
+}
+
+
+def validate_settings_template(fieldname: str, template: str | None):
+    """Refuse a template in HD Settings' `fieldname` that would not render, and
+    so would be replaced by its default when used."""
+    if is_email_content_empty(template):
+        return
+    context = TEMPLATE_CONTEXTS[fieldname](frappe._dict(get_sample_ticket()))
+    error = template_error(template, context)
+    if error:
+        frappe.throw(
+            _("{0} could not be rendered, so it would not be used: {1}").format(
+                _(frappe.get_meta("HD Settings").get_label(fieldname)),
+                escape_html(error),
+            ),
+            title=_("Invalid template"),
+        )

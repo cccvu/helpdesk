@@ -2,7 +2,6 @@ import json
 import re
 import uuid
 from email.utils import parseaddr
-from functools import partial
 from html import unescape
 
 import frappe
@@ -133,20 +132,14 @@ class HDTicket(Document):
         to render is logged against the ticket and `default_content` is used
         instead. Embeds other than `keep_embeds` are disarmed, since ticket
         fields and messages in it come from callers."""
-        template_args = {"doc": self.as_dict(), **(args or {})}
-        render = partial(
-            render_data_template,
-            context=template_args,
+        rendered = render_data_template(
+            default_content if is_email_content_empty(content) else content,
+            {"doc": self.as_dict(), **(args or {})},
+            default=default_content,
             title=_("Email template could not be rendered"),
             reference_doctype="HD Ticket",
             reference_name=self.name,
         )
-        if is_email_content_empty(content):
-            rendered = render(default_content, fallback="")
-        else:
-            rendered = render(content, fallback=None)
-            if rendered is None:
-                rendered = render(default_content, fallback="")
         return disarm_embeds(rendered, keep_embeds)
 
     def handle_email_feedback(self):
@@ -693,7 +686,6 @@ class HDTicket(Document):
         address = render_data_template(
             template,
             {"doc": self.as_dict()},
-            fallback="",
             title=_("Reply-To template could not be rendered"),
             reference_doctype="HD Ticket",
             reference_name=self.name,

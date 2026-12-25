@@ -10,8 +10,11 @@ from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.realtime import get_website_room
 from frappe.utils import strip_html
-from frappe.utils.jinja import validate_template
 
+from helpdesk.helpdesk.doctype.hd_settings.helpers import (
+    TEMPLATE_CONTEXTS,
+    validate_settings_template,
+)
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
     remove_guest_ticket_creation_permission,
     set_guest_ticket_creation_permission,
@@ -33,7 +36,7 @@ class HDSettings(Document):
     def validate(self):
         self.clean_brand()
         self.validate_auto_close_days()
-        self.validate_email_contents()
+        self.validate_templates()
         self.validate_send_feedback_when_ticket_closed()
 
     def clean_brand(self):
@@ -114,16 +117,12 @@ class HDSettings(Document):
         if not self.allow_anyone_to_create_tickets:
             remove_guest_ticket_creation_permission()
 
-    def validate_email_contents(self):
-        for content_field_name in [
-            "feedback_email_content",
-            "acknowledgement_email_content",
-            "reply_email_to_agent_content",
-            "reply_via_agent_email_content",
-        ]:
-            if not self.has_value_changed(content_field_name):
-                continue
-            validate_template(getattr(self, content_field_name))
+    def validate_templates(self):
+        """Refuse a changed template that would fall back to its default when
+        used: it renders with data only (see helpdesk.data_template)."""
+        for fieldname in TEMPLATE_CONTEXTS:
+            if self.has_value_changed(fieldname):
+                validate_settings_template(fieldname, self.get(fieldname))
 
     @property
     def hd_search(self):

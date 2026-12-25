@@ -6,13 +6,56 @@ import json
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.helpdesk.doctype.hd_settings.helpers import (
+    TEMPLATE_CONTEXTS,
+    default_banner_msg,
+    get_default_email_content,
+    get_rendered_banner_msg,
+)
 from helpdesk.test_utils import (
     get_guest_ticket_permissions,
     make_agent,
     make_agent_manager,
+    make_ticket,
     save_hd_settings_as,
     user_roles,
 )
+
+BANNER_FAILED = "Outside working hours banner could not be rendered"
+
+DEFAULT_TEMPLATES = {
+    "feedback_email_content": get_default_email_content("share_feedback"),
+    "acknowledgement_email_content": get_default_email_content("acknowledgement"),
+    "reply_email_to_agent_content": get_default_email_content("reply_to_agents"),
+    "reply_via_agent_email_content": get_default_email_content("reply_via_agent"),
+    "reply_to_template": "{% if doc.key %}support+{{ doc.name }}@example.com{% endif %}",
+    "outside_working_hours_message": default_banner_msg,
+}
+
+BROKEN_TEMPLATES = (
+    "{{ 1/0 }}",
+    "<p>{{ doc.name </p>",
+    "{{ frappe.session.user }}",
+    '{{ frappe.db.get_value("User", "Administrator", "email") }}',
+    "{{ 'x' * 10**11 }}",
+)
+
+
+def restore_settings(test, fields):
+    previous = frappe.db.get_value(
+        "HD Settings", "HD Settings", list(fields), as_dict=True
+    )
+    test.addCleanup(frappe.db.set_single_value, "HD Settings", previous)
+
+
+def new_error_logs(before: set[str], method: str) -> list[str]:
+    return [
+        name
+        for name in frappe.get_all(
+            "Error Log", filters={"method": method}, pluck="name"
+        )
+        if name not in before
+    ]
 
 
 class TestHDSettings(FrappeTestCase):
@@ -159,3 +202,103 @@ class TestHDSettings(FrappeTestCase):
         }
         self.assertLessEqual(kept, rules)
         self.assertNotIn(("Guest", 0, 1), rules)
+
+
+class TestHDSettingsTemplates(FrappeTestCase):
+    """A template that would fall back to its default when used is refused at
+    save, and a broken banner is logged at most once an hour."""
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        restore_settings(self, TEMPLATE_CONTEXTS)
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def test_every_template_field_is_checked(self):
+        self.assertEqual(set(TEMPLATE_CONTEXTS), set(DEFAULT_TEMPLATES))
+
+    def test_broken_templates_are_refused(self):
+        manager = make_agent_manager("templates_manager@manager.test")
+        for fieldname in TEMPLATE_CONTEXTS:
+            for template in BROKEN_TEMPLATES:
+                with self.subTest(field=fieldname, template=template):
+                    with self.assertRaises(frappe.ValidationError):
+                        save_hd_settings_as(manager, **{fieldname: template})
+                    self.assertNotEqual(
+                        frappe.db.get_single_value("HD Settings", fieldname), template
+                    )
+
+    def test_default_custom_and_empty_templates_save(self):
+        custom = {
+            "feedback_email_content": "<p>Rate #{{ doc.name }}: {{ url }}</p>",
+            "acknowledgement_email_content": "<p>{{ doc.subject }} {{ unknown }}</p>",
+            "reply_email_to_agent_content": "{{ message }} {{ ticket_url }}",
+            "reply_via_agent_email_content": "<p>#{{ doc.name }}</p>{{ message }}",
+            "reply_to_template": "support+{{ doc.name }}@example.com",
+            "outside_working_hours_message": "Back {{ next_working_day }}",
+        }
+        save_hd_settings_as("Administrator", **DEFAULT_TEMPLATES)
+        for fieldname in DEFAULT_TEMPLATES:
+            # stored as Frappe sanitizes the HTML, so only check it is there
+            self.assertTrue(frappe.db.get_single_value("HD Settings", fieldname))
+        for values in (custom, dict.fromkeys(custom, "")):
+            save_hd_settings_as("Administrator", **values)
+            for fieldname, template in values.items():
+                self.assertEqual(
+                    frappe.db.get_single_value("HD Settings", fieldname) or "",
+                    template,
+                )
+
+    def test_an_unchanged_stored_template_does_not_block_a_save(self):
+        """A template stored before this check (or by a script) is only
+        checked when it changes."""
+        frappe.db.set_single_value(
+            "HD Settings", "acknowledgement_email_content", "{{ 1/0 }}"
+        )
+        restore_settings(self, ["brand_name"])
+        save_hd_settings_as("Administrator", brand_name="Desk")
+        self.assertEqual(
+            frappe.db.get_single_value("HD Settings", "brand_name"), "Desk"
+        )
+
+    def test_the_refusal_says_which_template_and_why(self):
+        with self.assertRaises(frappe.ValidationError) as refused:
+            save_hd_settings_as(
+                "Administrator", outside_working_hours_message="{{ 1/0 }}"
+            )
+        message = str(refused.exception)
+        self.assertIn(
+            frappe.get_meta("HD Settings").get_label("outside_working_hours_message"),
+            message,
+        )
+        self.assertIn("ZeroDivisionError", message)
+
+    def test_a_custom_banner_renders(self):
+        ticket = make_ticket()
+        ticket.db_set("response_by", "2026-10-12 09:30:00")
+        frappe.db.set_single_value(
+            "HD Settings",
+            "outside_working_hours_message",
+            "Ticket {{ ticket.name }}: back by {{ next_working_day }}.",
+        )
+        self.assertEqual(
+            get_rendered_banner_msg(ticket.name)["banner_msg"],
+            f"Ticket {ticket.name}: back by Monday, 12 Oct.",
+        )
+
+    def test_a_broken_banner_is_logged_once_an_hour(self):
+        ticket = make_ticket()
+        # unique, so an earlier run's cached key doesn't hide this run's log
+        broken = f"{{{{ 1/0 }}}}{frappe.generate_hash()}"
+        frappe.db.set_single_value("HD Settings", "outside_working_hours_message", "")
+        default = get_rendered_banner_msg(ticket.name)["banner_msg"]
+        frappe.db.set_single_value(
+            "HD Settings", "outside_working_hours_message", broken
+        )
+        before = set(frappe.get_all("Error Log", pluck="name"))
+        for _ in range(3):
+            self.assertEqual(
+                get_rendered_banner_msg(ticket.name)["banner_msg"], default
+            )
+        self.assertEqual(len(new_error_logs(before, BANNER_FAILED)), 1)

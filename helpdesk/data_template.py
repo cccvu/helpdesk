@@ -12,6 +12,7 @@ under `frappe.utils`.
 
 import datetime
 import decimal
+import hashlib
 from types import MappingProxyType
 
 import frappe
@@ -91,6 +92,11 @@ FILTERS = {
     "abs_url": abs_url,
 }
 
+# Bounds for `*` and `**`, which can otherwise build a value large enough to
+# exhaust memory or CPU from a short template (`{{ 'x' * 10**11 }}`).
+MAX_REPEAT_LENGTH = 100_000  # items in a repeated string or list, as range's cap
+MAX_INT_BITS = 4096  # bits in an integer product or power
+
 _environment = None
 
 
@@ -98,6 +104,28 @@ def translate(message, context=None):
     """Frappe's `_` without its `lang` argument, which Frappe reads as part of
     a file path."""
     return frappe._(cstr(message), context=None if context is None else cstr(context))
+
+
+def check_binop(operator: str, left, right) -> None:
+    """Refuse a `*` or `**` whose result would exceed MAX_REPEAT_LENGTH items
+    or MAX_INT_BITS bits, before Python builds it."""
+    from jinja2.exceptions import SecurityError
+
+    if operator == "*":
+        for sequence, count in ((left, right), (right, left)):
+            if isinstance(sequence, (str, bytes, list, tuple)) and isinstance(
+                count, int
+            ):
+                if len(sequence) * max(count, 0) > MAX_REPEAT_LENGTH:
+                    raise SecurityError("repeated sequence is too long")
+                return
+        if isinstance(left, int) and isinstance(right, int):
+            if left.bit_length() + right.bit_length() > MAX_INT_BITS:
+                raise SecurityError("integer product is too large")
+    elif operator == "**":
+        if isinstance(left, int) and isinstance(right, int) and abs(left) > 1:
+            if right * left.bit_length() > MAX_INT_BITS:
+                raise SecurityError("integer power is too large")
 
 
 def get_environment():
@@ -109,10 +137,17 @@ def get_environment():
         unsafe = UNSAFE_ATTRIBUTES - {"format", "format_map"}
 
         class DataEnvironment(ImmutableSandboxedEnvironment):
+            # Intercepted operators are also never folded at compile time.
+            intercepted_binops = frozenset({"*", "**"})
+
             def is_safe_attribute(self, obj, attr, value):
                 if attr in unsafe:
                     return False
                 return super().is_safe_attribute(obj, attr, value)
+
+            def call_binop(self, context, operator, left, right):
+                check_binop(operator, left, right)
+                return super().call_binop(context, operator, left, right)
 
         # No loader: include, import and extends fail. DebugUndefined and no
         # autoescape match Frappe's environment, so output stays the same.
@@ -136,22 +171,32 @@ def plain_data(value):
     return cstr(value)
 
 
+def _render(template: str, context: dict) -> str:
+    values = plain_data(dict(context))
+    values["frappe"] = MappingProxyType({"utils": UTILS})
+    values["_"] = translate
+    return get_environment().from_string(template).render(values)
+
+
 def render_data_template(
     template: str | None,
     context: dict,
     *,
-    fallback,
     title: str,
+    default: str = "",
     reference_doctype: str | None = None,
     reference_name: str | None = None,
+    log_interval: int | None = None,
 ):
     """Render `template` with a plain copy of `context` and `frappe.utils`
-    (UTILS) only.
+    (UTILS) only. An empty template renders "".
 
     A bare unknown `{{ name }}` renders as written and a missing field of a
-    dict as None; calling or reading an attribute of anything else is an error. On
-    any error the template is not shown to anyone: it is logged under
-    `title` for System Managers, and `fallback` is returned.
+    dict as None; calling or reading an attribute of anything else is an error.
+    On any error the template is not shown to anyone: it is logged under
+    `title` for System Managers, and the `default` template is rendered with
+    the same context instead ("" if that fails too). With `log_interval`, the
+    same title and template are logged at most once per that many seconds.
     """
     if not template:
         return ""
@@ -159,19 +204,59 @@ def render_data_template(
     mute_messages = frappe.flags.mute_messages
     frappe.flags.mute_messages = True
     try:
-        values = plain_data(dict(context))
-        values["frappe"] = MappingProxyType({"utils": UTILS})
-        values["_"] = translate
-        return get_environment().from_string(template).render(values)
+        return _render(template, context)
     except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
         # the transaction is lost; let the caller retry the whole request
         raise
     except Exception:
-        frappe.log_error(
-            title=title,
-            reference_doctype=reference_doctype,
-            reference_name=reference_name,
-        )
-        return fallback
+        if _should_log(title, template, log_interval):
+            # No frame variables: the context holds the document's fields.
+            frappe.log_error(
+                title=title,
+                message=frappe.get_traceback(),
+                reference_doctype=reference_doctype,
+                reference_name=reference_name,
+            )
     finally:
         frappe.flags.mute_messages = mute_messages
+
+    if not default or default == template:
+        return ""
+    return render_data_template(
+        default,
+        context,
+        title=title,
+        reference_doctype=reference_doctype,
+        reference_name=reference_name,
+        log_interval=log_interval,
+    )
+
+
+def _should_log(title: str, template: str, log_interval: int | None) -> bool:
+    """Whether to log a failure of `template` now: always without an interval,
+    else only the first time in `log_interval` seconds (or if the cache is
+    unavailable)."""
+    if not log_interval:
+        return True
+    digest = hashlib.sha256(f"{title}\0{template}".encode()).hexdigest()
+    key = frappe.cache.make_key(f"helpdesk:data_template_error:{digest}")
+    try:
+        return bool(frappe.cache.set(key, 1, ex=log_interval, nx=True))
+    except Exception:
+        return True
+
+
+def template_error(template: str, context: dict) -> str | None:
+    """Why `template` would fall back when rendered with `context`, or None if
+    it renders. Nothing is logged or shown."""
+    mute_messages = frappe.flags.mute_messages
+    frappe.flags.mute_messages = True
+    try:
+        _render(template, context)
+    except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+        raise
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+    finally:
+        frappe.flags.mute_messages = mute_messages
+    return None

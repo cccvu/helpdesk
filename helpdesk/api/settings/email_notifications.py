@@ -2,11 +2,11 @@ from typing import Any, Literal
 
 import frappe
 from frappe import _
-from frappe.utils.jinja import validate_template
 
 from helpdesk.helpdesk.doctype.hd_settings.helpers import (
     get_default_email_content,
     is_email_content_empty,
+    validate_settings_template,
 )
 
 
@@ -115,7 +115,8 @@ def get_data(notification: str):
 def set_common_settings(
     enabled_field_name: str, enabled: bool, content_field_name: str, content: str
 ):
-    validate_template(content)
+    # these writes skip HD Settings' validate, so check the template here too
+    validate_settings_template(content_field_name, content)
     frappe.db.set_single_value(
         "HD Settings",
         enabled_field_name,
