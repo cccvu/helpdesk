@@ -384,8 +384,8 @@ def check_row_parent(doc, method=None):
     its name, and only a System Manager may move a stored row to another
     parent (Frappe's own forms never move a row).
 
-    Drop this once Frappe checks a row's stored parent when the row is saved on
-    its own.
+    Drop this once Frappe checks a row's stored parent, and refuses a parent
+    type that isn't the DocType's exact name, when the row is saved on its own.
     """
     if not doc.meta.istable or setting_up():
         return

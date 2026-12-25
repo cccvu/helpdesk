@@ -532,6 +532,9 @@ class TestRowParent(WorkspaceRowsCase):
             row = frappe.get_doc({**new_row(self.own.name), "parenttype": parenttype})
             with self.subTest(parenttype=parenttype):
                 self.assertRefused(ROW_TYPE, check_row_parent, row)
+        # A parenttype that isn't a string never reaches the database lookup.
+        row = frappe.get_doc({**new_row(self.own.name), "parenttype": ["Workspace"]})
+        self.assertRefused(ROW_TYPE, check_row_parent, row)
         # A parenttype naming no DocType, as DefaultValue's do, is left alone.
         check_row_parent(
             frappe.get_doc({**new_row(self.own.name), "parenttype": "__default"})
