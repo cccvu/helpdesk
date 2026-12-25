@@ -90,27 +90,25 @@
 <script setup lang="ts">
 import { FileUploader, LoadingIndicator, createResource } from "frappe-ui";
 import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
-import { useOnboarding } from "frappe-ui/frappe";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { AttachmentList } from "@/components/";
 import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
 import { AttachmentIcon } from "@/components/icons/";
+import { useOnboardingStep } from "@/composables/onboarding";
 import { useTyping } from "@/composables/realtime";
+import { userKey, userStorage } from "@/composables/userStorage";
 import { useAgentStore } from "@/stores/agent";
-import { useAuthStore } from "@/stores/auth";
 import {
   getFontFamily,
   isContentEmpty,
   removeAttachmentFromServer,
   uploadFunction,
 } from "@/utils";
-import { useStorage } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
-const { updateOnboardingStep } = useOnboarding("helpdesk");
+const updateOnboardingStep = useOnboardingStep();
 const { agents: agentsList, dropdown } = storeToRefs(useAgentStore());
-const { isManager } = useAuthStore();
 
 const props = defineProps({
   ticketId: {
@@ -137,7 +135,7 @@ const props = defineProps({
 
 const emit = defineEmits(["submit", "discard"]);
 
-const newComment = useStorage("commentBoxContent" + props.ticketId, null);
+const newComment = userStorage("commentBoxContent" + props.ticketId, null);
 
 // Mentions as a reactive getter so the `@` list stays in sync as agents load.
 const extensions = buildEditorExtensions({
@@ -178,9 +176,7 @@ async function submitComment() {
       },
     }),
     onSuccess: () => {
-      if (isManager) {
-        updateOnboardingStep("comment_on_ticket");
-      }
+      updateOnboardingStep("comment_on_ticket");
       emit("submit");
       loading.value = false;
       attachments.value = [];
@@ -218,7 +214,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cleanup();
   if (isContentEmpty(newComment.value)) {
-    localStorage.removeItem("commentBoxContent" + props.ticketId);
+    localStorage.removeItem(userKey("commentBoxContent" + props.ticketId));
   }
 });
 
