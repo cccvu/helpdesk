@@ -543,6 +543,36 @@ class TestDropMarkupData(FrappeTestCase):
         self.assertIn('<img src="x">', stored)
         self.assertIn(ENCODED_IMG, stored)
 
+    def test_an_image_source_needs_a_web_scheme(self) -> None:
+        # The editor's image viewer opens a stored src as a link.
+        self.addCleanup(frappe.db.rollback)
+        ticket = make_ticket(subject="image sources")
+        dropped = (
+            "javascript:x()",
+            "JaVaScRiPt:x()",
+            "java&#x09;script:x()",
+            "&#106;avascript:x()",
+            " javascript:x()",
+            "vbscript:x()",
+            "data:text/html;base64,eA==",
+            "data:image/svg+xml;base64,eA==",
+        )
+        kept = ("/files/kept.png", "https://example.com/kept.png")
+        content = "".join(f'<p><img src="{src}"></p>' for src in dropped + kept)
+        comment = frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Comment",
+                "reference_doctype": "HD Ticket",
+                "reference_name": ticket.name,
+                "content": content,
+            }
+        ).insert(ignore_permissions=True)
+        stored = frappe.db.get_value("Comment", comment.name, "content")
+        self.assertEqual(stored.count("src="), len(kept))
+        for src in kept:
+            self.assertIn(f'src="{src}"', stored)
+
     def test_text_without_markup_in_a_mention_or_data_is_kept(self) -> None:
         for html in (
             '<p data-x="a &amp; b">x</p>',
