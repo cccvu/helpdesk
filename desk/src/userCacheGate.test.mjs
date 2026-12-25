@@ -7,8 +7,10 @@ import { describe, test } from "node:test";
 
 import {
   CACHE_DB,
+  LEGACY_DB,
   MARKER,
   RETRY_DELAYS_MS,
+  SEARCH_PREFIX,
   UNSCOPED_DRAFT,
   cookieUser,
   createClosingStore,
@@ -31,14 +33,18 @@ function fakeStorage(entries = {}) {
   };
 }
 
-/** deleteDatabase returns a request the test resolves by hand. */
+/** deleteDatabase returns a request the test resolves by hand. `requests`
+ * holds the cache database's; `names` every database a delete was asked for. */
 function fakeIndexedDB() {
   const requests = [];
+  const names = [];
   return {
     requests,
+    names,
     deleteDatabase(name) {
       const req = { name };
-      requests.push(req);
+      names.push(name);
+      if (name !== LEGACY_DB) requests.push(req);
       return req;
     },
   };
@@ -109,6 +115,7 @@ describe("ready", () => {
     });
     const [req] = env.indexedDB.requests;
     assert.equal(req.name, CACHE_DB);
+    assert.notEqual(CACHE_DB, LEGACY_DB);
     req.onsuccess();
     assert.equal(await env.gate.ready, true);
     assert.equal(env.localStorage.getItem(MARKER), "b@example.com");
@@ -192,6 +199,98 @@ describe("ready", () => {
   });
 });
 
+describe("saved searches and the legacy database", () => {
+  const search = `${SEARCH_PREFIX}open`;
+
+  test("a marked boot keeps saved searches and leaves the legacy database", async () => {
+    const env = setup({
+      storage: { [MARKER]: "b@example.com", [search]: "{}" },
+    });
+    assert.equal(await env.gate.ready, true);
+    assert.equal(env.localStorage.getItem(search), "{}");
+    assert.deepEqual(env.indexedDB.names, []);
+  });
+
+  test("an unmarked boot also asks to delete the legacy database", () => {
+    const env = setup({ storage: { [MARKER]: "a@example.com" } });
+    assert.deepEqual(env.indexedDB.names.sort(), [CACHE_DB, LEGACY_DB].sort());
+  });
+
+  test("a throwing legacy delete still deletes the cache database", async () => {
+    const requests = [];
+    const env = setup({
+      idb: {
+        deleteDatabase(name) {
+          if (name === LEGACY_DB) throw new Error("SecurityError");
+          const req = { name };
+          requests.push(req);
+          return req;
+        },
+      },
+    });
+    requests[0].onsuccess();
+    assert.equal(await env.gate.ready, true);
+  });
+
+  test("a blocked delete still drops saved searches", async () => {
+    const env = setup({
+      storage: { [MARKER]: "a@example.com", [search]: "{}" },
+    });
+    env.indexedDB.requests[0].onblocked();
+    assert.equal(await env.gate.ready, false);
+    assert.equal(env.localStorage.getItem(search), null);
+  });
+
+  test("a failed delete still drops saved searches", async () => {
+    const env = setup({
+      storage: { [MARKER]: "a@example.com", [search]: "{}" },
+    });
+    env.indexedDB.requests[0].onerror();
+    assert.equal(await env.gate.ready, false);
+    assert.equal(env.localStorage.getItem(search), null);
+  });
+
+  test("no IndexedDB or no session with a stale marker drops saved searches", () => {
+    for (const opts of [{ idb: null }, { cookie: "" }]) {
+      const env = setup({
+        ...opts,
+        storage: { [MARKER]: "a@example.com", [search]: "{}" },
+      });
+      assert.equal(env.localStorage.getItem(search), null);
+    }
+  });
+
+  test("searches saved after an unmarked boot survive its late delete", async () => {
+    const env = setup({ storage: { [MARKER]: "a@example.com" } });
+    const [req] = env.indexedDB.requests;
+    req.onblocked();
+    await env.gate.ready;
+    env.localStorage.setItem(search, "{}");
+    req.onsuccess();
+    assert.equal(env.localStorage.getItem(MARKER), "b@example.com");
+    assert.equal(env.localStorage.getItem(search), "{}");
+  });
+
+  test("a retry asks to delete the legacy database again", async () => {
+    const env = setup();
+    env.indexedDB.requests[0].onblocked();
+    await env.gate.ready;
+    env.timers.fire(RETRY_DELAYS_MS[0]);
+    assert.equal(env.indexedDB.names.filter((n) => n === LEGACY_DB).length, 2);
+  });
+
+  test("a retry that finds another user in the cookie deletes nothing", async () => {
+    const env = setup();
+    env.indexedDB.requests[0].onblocked();
+    await env.gate.ready;
+    const asked = env.indexedDB.names.length;
+    env.cookie = "user_id=c%40example.com";
+    assert.ok(env.timers.fire(RETRY_DELAYS_MS[0]));
+    assert.equal(env.indexedDB.names.length, asked);
+    assert.equal(env.localStorage.getItem(MARKER), null);
+  });
+});
+
 describe("run", () => {
   async function readyGate() {
     const env = setup({ storage: { [MARKER]: "b@example.com" } });
@@ -247,6 +346,19 @@ describe("clearUserCache", () => {
     await env.gate.clearUserCache();
     assert.equal(env.localStorage.getItem(MARKER), null);
     assert.equal(env.cleared, 1);
+  });
+
+  test("drops saved searches whether or not the store is in use", async () => {
+    for (const env of [
+      setup({ storage: { [MARKER]: "b@example.com" } }),
+      setup({ idb: null, storage: { [MARKER]: "b@example.com" } }),
+    ]) {
+      env.localStorage.setItem(`${SEARCH_PREFIX}open`, "{}");
+      env.localStorage.setItem("theme", "dark");
+      await env.gate.clearUserCache();
+      assert.equal(env.localStorage.getItem(`${SEARCH_PREFIX}open`), null);
+      assert.equal(env.localStorage.getItem("theme"), "dark");
+    }
   });
 
   test("never throws or clears when ready is false", async () => {

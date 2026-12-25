@@ -1,7 +1,10 @@
 /** Decides whether frappe-ui's IndexedDB cache may be used by the signed-in
  * user. Browser objects are injected so the logic runs under `node --test`. */
 
-export const CACHE_DB = "keyval-store";
+// Builds without the gate (an older release mid-deploy or after a rollback)
+// write idb-keyval's default database without the marker: never read it.
+export const CACHE_DB = "helpdesk-cache";
+export const LEGACY_DB = "keyval-store";
 export const CACHE_STORE = "keyval";
 export const MARKER = "hd_cache_user";
 export const SEARCH_PREFIX = "helpdesk_search:";
@@ -92,10 +95,13 @@ export function createUserCacheGate({
     }
   };
 
-  if (localStorage) removeKeys(localStorage, (key) => UNSCOPED_DRAFT.test(key));
+  const isSearch = (key) => key.startsWith(SEARCH_PREFIX);
+  if (localStorage) {
+    removeKeys(localStorage, (key) => UNSCOPED_DRAFT.test(key));
+    if (!marked()) removeKeys(localStorage, isSearch);
+  }
 
   function onDeleted() {
-    removeKeys(localStorage, (key) => key.startsWith(SEARCH_PREFIX));
     try {
       localStorage.setItem(MARKER, bootUser);
     } catch {
@@ -106,6 +112,11 @@ export function createUserCacheGate({
   // "ok", "error" or "pending" (blocked or slow). A pending request that
   // succeeds later still sets the marker, but this page's `ready` stays false.
   function attemptDelete() {
+    try {
+      indexedDB.deleteDatabase(LEGACY_DB);
+    } catch {
+      // Best effort: this build never reads it.
+    }
     return new Promise((resolve) => {
       let timer;
       const settle = (result) => {
@@ -166,6 +177,7 @@ export function createUserCacheGate({
     } catch {
       // Best effort: the clear() below still empties the store.
     }
+    if (localStorage) removeKeys(localStorage, isSearch);
     return new Promise((resolve) => {
       const timer = setTimeout(resolve, clearTimeoutMs);
       ready

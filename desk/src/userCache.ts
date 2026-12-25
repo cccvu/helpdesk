@@ -1,5 +1,6 @@
 /** Stands in for `idb-keyval` (vite.config.js redirects the bare import here),
- * so frappe-ui's cached resources are never read or written for another user. */
+ * so frappe-ui's cached resources are never read or written for another user.
+ * No `createStore`: a caller building its own store must fail the build. */
 import * as idb from "idb-keyval/dist/index.js";
 import type { UseStore } from "idb-keyval/dist/index.js";
 import {
@@ -61,5 +62,3 @@ export const del = (key: Key, s = store) => run(() => idb.del(key, s));
 export const delMany = (keyList: Key[], s = store) =>
   run(() => idb.delMany(keyList, s));
 export const clear = (s = store) => run(() => idb.clear(s));
-export const { createStore, promisifyRequest } = idb;
-export type { UseStore };
