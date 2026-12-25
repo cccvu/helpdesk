@@ -1,6 +1,7 @@
 import frappe
 
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
+    MAX_TICKET_NUMBER,
     get_ticket_series_prefix,
     keep_ticket_number_taken,
 )
@@ -54,8 +55,14 @@ def get_highest_number(prefix: str, doctype: str, doctype_field, name_field):
         SELECT MAX(CAST(SUBSTRING(`{name_field}`, %(start)s) AS UNSIGNED))
         FROM `tab{doctype}`
         WHERE {condition}LEFT(`{name_field}`, %(length)s) = %(prefix)s
-        AND SUBSTRING(`{name_field}`, %(start)s) REGEXP '^[0-9]{{1,18}}$'
+        AND SUBSTRING(`{name_field}`, %(start)s) REGEXP '^[0-9]{{1,10}}$'
+        AND CAST(SUBSTRING(`{name_field}`, %(start)s) AS UNSIGNED) <= %(max)s
         """,  # nosec: identifiers come from TICKET_REFERENCES
-        {"prefix": prefix, "length": len(prefix), "start": len(prefix) + 1},
+        {
+            "prefix": prefix,
+            "length": len(prefix),
+            "start": len(prefix) + 1,
+            "max": MAX_TICKET_NUMBER,
+        },
     )
     return result[0][0] if result else None

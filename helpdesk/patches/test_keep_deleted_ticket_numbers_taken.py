@@ -18,18 +18,21 @@ class TestKeepDeletedTicketNumbersTaken(FrappeTestCase):
         patch.execute()
         self.current = get_ticket_series_current()
 
-    def test_deleted_ticket_number_is_kept(self):
-        number = self.current + 5
+    def add_deleted_ticket(self, name: str):
         deleted = frappe.get_doc(
             {
                 "doctype": "Deleted Document",
                 "deleted_doctype": "HD Ticket",
-                "deleted_name": str(number),
+                "deleted_name": name,
                 "data": "{}",
             }
         )
         deleted.db_insert()
         self.addCleanup(frappe.db.delete, "Deleted Document", deleted.name)
+
+    def test_deleted_ticket_number_is_kept(self):
+        number = self.current + 5
+        self.add_deleted_ticket(str(number))
 
         patch.execute()
 
@@ -67,3 +70,30 @@ class TestKeepDeletedTicketNumbersTaken(FrappeTestCase):
         patch.execute()
 
         self.assertEqual(get_ticket_series_current(), self.current)
+
+    def test_numbers_the_series_cannot_hold_are_ignored(self):
+        """The series counter is a signed 32-bit int."""
+        for name in ("2147483648", "9999999999", "9" * 18):
+            self.add_deleted_ticket(name)
+
+        patch.execute()
+
+        self.assertEqual(get_ticket_series_current(), self.current)
+
+    def test_largest_number_the_series_holds_is_kept(self):
+        for name in ("2147483647", "2147483648"):
+            self.add_deleted_ticket(name)
+
+        patch.execute()
+
+        self.assertEqual(get_ticket_series_current(), 2147483647)
+
+    def test_every_ticket_reference_exists(self):
+        """The patch skips a missing table or column, so a renamed one would
+        otherwise go unnoticed."""
+        for doctype, doctype_field, name_field in patch.TICKET_REFERENCES:
+            with self.subTest(doctype=doctype, name_field=name_field):
+                self.assertTrue(frappe.db.table_exists(doctype), doctype)
+                for field in (doctype_field, name_field):
+                    if field:
+                        self.assertTrue(frappe.db.has_column(doctype, field), field)

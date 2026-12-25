@@ -205,8 +205,10 @@ class HDTicket(Document):
             # the transaction is lost; let the caller retry the whole request
             raise
         except Exception:
+            # without frame variables, which hold the ticket's key and requester
             frappe.log_error(
                 title=_("Feedback email could not be queued"),
+                message=frappe.get_traceback(),
                 reference_doctype="HD Ticket",
                 reference_name=self.name,
             )
@@ -645,7 +647,7 @@ class HDTicket(Document):
         if prefix is None or not self.name.startswith(prefix):
             return
         number = self.name[len(prefix) :]
-        if re.fullmatch("[0-9]{1,18}", number):
+        if re.fullmatch("[0-9]{1,10}", number):
             keep_ticket_number_taken(int(number))
 
     def skip_email_workflow(self):
@@ -1107,8 +1109,10 @@ class HDTicket(Document):
             # the transaction is lost; let the caller retry the whole request
             raise
         except Exception:
+            # without frame variables, which hold the ticket's key and requester
             frappe.log_error(
                 title=_("Acknowledgement email could not be queued"),
+                message=frappe.get_traceback(),
                 reference_doctype="HD Ticket",
                 reference_name=self.name,
             )
@@ -1512,12 +1516,17 @@ def get_ticket_series_prefix() -> str | None:
     return match.group(1) if match else None
 
 
+# The largest number tabSeries.current, a signed 32-bit INT, holds. The series
+# never hands out a larger one, so a larger ticket number is left alone.
+MAX_TICKET_NUMBER = 2147483647
+
+
 def keep_ticket_number_taken(number: int):
     """Keep the ticket series at or above `number`. Deleting the newest ticket
     reverts the series, and the deleted ticket's late link clean-up would then
     delete the rows of the next ticket, which reuses its number (issue 381)."""
     prefix = get_ticket_series_prefix()
-    if prefix is None:
+    if prefix is None or number > MAX_TICKET_NUMBER:
         return
     frappe.db.sql(
         "UPDATE `tabSeries` SET `current` = GREATEST(`current`, %s) WHERE `name` = %s",
