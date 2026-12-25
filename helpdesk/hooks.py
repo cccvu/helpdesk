@@ -83,6 +83,7 @@ doc_events = {
         "before_validate": [
             "helpdesk.extends.document.sanitize_html_fields",
             "helpdesk.extends.labels.check_user_tags",
+            "helpdesk.extends.document.check_row_parent",
             "helpdesk.extends.workspace.check_workspace_row",
         ],
         "before_save": "helpdesk.extends.document.sanitize_html_fields",

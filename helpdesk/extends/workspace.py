@@ -3,7 +3,8 @@ from frappe import _
 from frappe.desk.doctype.workspace.workspace import is_workspace_manager
 from frappe.utils import cint, escape_html
 
-ROW_PARENT = ("parenttype", "parent", "parentfield")
+from helpdesk.extends.document import parent_doctype, stored_row_parent
+from helpdesk.extends.setup_flags import setting_up
 
 
 def check_workspace_write(doc, method=None):
@@ -47,60 +48,34 @@ def check_workspace_row(doc, method=None):
     """Any child row inserted, saved or deleted on its own ("*" before_validate
     and on_trash), which runs none of its parent's hooks.
 
-    Frappe checks such a row against its parent for the same right (create,
-    write or delete), and only against the parent the row names as saved. So a
-    row could be added to, changed on or deleted from a public page, or moved
-    off a parent the user can't write onto one they can. A row stored under or
-    saved to a Workspace now follows check_workspace_write's rule, and moving
-    any stored row to another parent is for System Managers only (Frappe's own
-    forms never move a row).
+    Frappe checks such a row against the parent it names as saved, for the same
+    right (create, write or delete), and finds that parent through the
+    database, which ignores case, accents and trailing spaces. So a row could
+    be added to, changed on or deleted from a public page. A row stored under
+    or saved to a Workspace, in any spelling of the name the database matches,
+    now follows check_workspace_write's rule. Moving a stored row is
+    check_row_parent's (helpdesk.extends.document).
 
-    Drop this once Frappe checks a row's stored parent and runs the parent's
-    validation when a row is written on its own.
+    Drop this once Frappe runs the parent's validation when a row is written on
+    its own.
     """
-    if not doc.meta.istable or _setting_up():
+    if not doc.meta.istable or not _checked():
         return
-    stored = None
-    if doc.name:
-        stored = frappe.db.get_value(
-            doc.doctype, doc.name, list(ROW_PARENT), as_dict=True
-        )
-    moved = stored and any(
-        str(stored[field] or "") != str(doc.get(field) or "") for field in ROW_PARENT
-    )
-    if moved and "System Manager" not in frappe.get_roles():
-        frappe.throw(
-            _("Only a System Manager can move a row to another document"),
-            frappe.PermissionError,
-        )
-    if is_workspace_manager():
-        return
-    pages = {
-        row.get("parent")
-        for row in (stored, doc)
-        if row and row.get("parenttype") == "Workspace"
-    }
-    for name in pages:
-        page = frappe.db.get_value(
-            "Workspace", name, ["public", "for_user"], as_dict=True
-        )
-        if not page or not _own_private(page.public, page.for_user):
-            _refuse(name)
+    for row in (stored_row_parent(doc), doc):
+        if row and parent_doctype(row.get("parenttype")) == "Workspace":
+            _check_page(row.get("parent"))
 
 
-def _setting_up():
-    flags = frappe.flags
-    return bool(
-        flags.in_install
-        or flags.in_uninstall
-        or flags.in_migrate
-        or flags.in_patch
-        or flags.in_fixtures
+def _check_page(name):
+    page = isinstance(name, str) and frappe.db.get_value(
+        "Workspace", name, ["public", "for_user"], as_dict=True
     )
+    if not page or not _own_private(page.public, page.for_user):
+        _refuse(name if isinstance(name, str) else "")
 
 
 def _checked():
-    return not (_setting_up() or is_workspace_manager())
+    return not (setting_up() or is_workspace_manager())
 
 
 def _own_private(public, for_user):

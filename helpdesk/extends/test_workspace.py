@@ -6,9 +6,12 @@ from frappe.desk.doctype.workspace import workspace as frappe_workspace
 from frappe.desk.form.save import savedocs
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.extends.document import check_row_parent
+from helpdesk.extends.workspace import check_workspace_row
 from helpdesk.overrides.workspace import duplicate_page
 from helpdesk.test_utils import (
     delete_doc_as,
+    frappe_flag,
     insert_as,
     make_agent,
     set_value_as,
@@ -19,6 +22,12 @@ AGENT = "workspace.agent@example.com"
 OTHER = "workspace.other@example.com"
 MANAGER = "workspace.manager@example.com"
 SYSTEM_MANAGER = "workspace.system@example.com"
+# The refusals of check_workspace_row and check_row_parent
+PAGE = "Only a Workspace Manager can change the workspace"
+ROW_MOVED = "Only a System Manager can move a row to another document"
+ROW_TYPE = "A row's parent document type must be the exact name of a DocType"
+# Spellings the database matches to Workspace
+SPELLINGS = ("workspace", "WORKSPACE", "Workspace ", "Wörkspace")
 CONTENT = '[{"id":"b0","type":"paragraph","data":{"text":"hello","col":12}}]'
 
 
@@ -309,8 +318,9 @@ class WorkspaceRowsCase(FrappeTestCase):
         frappe.db.rollback()
         frappe.set_user("Administrator")
 
-    def assertRefused(self, method, *args, **kwargs):
-        with self.assertRaises(frappe.PermissionError):
+    def assertRefused(self, message, method, *args, **kwargs):
+        """method fails with the refusal whose message matches message."""
+        with self.assertRaisesRegex(frappe.PermissionError, message):
             method(*args, **kwargs)
 
     def assertNotPlanted(self, *pages):
@@ -324,30 +334,32 @@ class WorkspaceRowsCase(FrappeTestCase):
 
 class TestWorkspaceRows(WorkspaceRowsCase):
     """A Workspace's child rows written on their own run none of the page's
-    hooks; check_workspace_row holds them to the page's rule, and keeps any
-    stored row on its parent."""
+    hooks; check_workspace_row holds them to the page's rule, and
+    check_row_parent keeps any stored row on its parent."""
 
     def test_agent_can_not_add_a_row_to_a_public_page(self) -> None:
         # Desk User keeps create on Workspace, and Frappe checks a new row
         # against the parent's create right.
         page = self.public.name
-        self.assertRefused(insert_as, AGENT, new_row(page))
-        self.assertRefused(client_save_as, AGENT, new_row(page))
-        self.assertRefused(savedocs_as, AGENT, new_row(page))
-        self.assertRefused(insert_row_past_permissions_as, AGENT, new_row(page))
+        self.assertRefused(PAGE, insert_as, AGENT, new_row(page))
+        self.assertRefused(PAGE, client_save_as, AGENT, new_row(page))
+        self.assertRefused(PAGE, savedocs_as, AGENT, new_row(page))
+        self.assertRefused(PAGE, insert_row_past_permissions_as, AGENT, new_row(page))
         self.assertNotPlanted(page)
 
     def test_agent_can_not_add_a_row_to_someone_elses_page(self) -> None:
         page = self.others.name
-        self.assertRefused(insert_as, AGENT, new_row(page))
-        self.assertRefused(client_save_as, AGENT, new_row(page))
-        self.assertRefused(insert_row_past_permissions_as, AGENT, new_row(page))
+        # Frappe's own check on another user's private page refuses these first.
+        for method in (insert_as, client_save_as):
+            with self.assertRaises(frappe.PermissionError):
+                method(AGENT, new_row(page))
+        self.assertRefused(PAGE, insert_row_past_permissions_as, AGENT, new_row(page))
         self.assertNotPlanted(page)
 
     def test_agent_can_not_change_a_row_of_a_public_page(self) -> None:
         row = row_of(self.public.name)
         changed = stored_row("Workspace Shortcut", row, label="Changed")
-        self.assertRefused(client_save_as, AGENT, changed)
+        self.assertRefused(PAGE, client_save_as, AGENT, changed)
         self.assertEqual(
             frappe.db.get_value("Workspace Shortcut", row, "label"), "Link"
         )
@@ -356,8 +368,8 @@ class TestWorkspaceRows(WorkspaceRowsCase):
         own_row, public_row = row_of(self.own.name), row_of(self.public.name)
         onto = stored_row("Workspace Shortcut", own_row, parent=self.public.name)
         off = stored_row("Workspace Shortcut", public_row, parent=self.own.name)
-        self.assertRefused(client_save_as, AGENT, onto)
-        self.assertRefused(client_save_as, AGENT, off)
+        self.assertRefused(ROW_MOVED, client_save_as, AGENT, onto)
+        self.assertRefused(ROW_MOVED, client_save_as, AGENT, off)
         self.assertEqual(
             frappe.db.get_value("Workspace Shortcut", own_row, "parent"),
             self.own.name,
@@ -380,7 +392,7 @@ class TestWorkspaceRows(WorkspaceRowsCase):
             parent=self.own.name,
             parentfield="roles",
         )
-        self.assertRefused(client_save_as, AGENT, moved)
+        self.assertRefused(ROW_MOVED, client_save_as, AGENT, moved)
         self.assertEqual(
             frappe.db.get_value("Has Role", row, ["parenttype", "parent"]),
             ("User", OTHER),
@@ -407,11 +419,41 @@ class TestWorkspaceRows(WorkspaceRowsCase):
 
     def test_agent_can_not_delete_a_row_on_its_own(self) -> None:
         public_row, others_row = row_of(self.public.name), row_of(self.others.name)
-        self.assertRefused(delete_row_as, AGENT, public_row)
-        self.assertRefused(delete_doc_as, AGENT, "Workspace Shortcut", public_row)
-        self.assertRefused(delete_row_as, AGENT, others_row, ignore_permissions=True)
+        self.assertRefused(PAGE, delete_row_as, AGENT, public_row)
+        self.assertRefused(PAGE, delete_doc_as, AGENT, "Workspace Shortcut", public_row)
+        self.assertRefused(
+            PAGE, delete_row_as, AGENT, others_row, ignore_permissions=True
+        )
         self.assertTrue(frappe.db.exists("Workspace Shortcut", public_row))
         self.assertTrue(frappe.db.exists("Workspace Shortcut", others_row))
+
+    def test_a_parenttype_in_another_spelling_is_refused(self) -> None:
+        # The database matches these to Workspace, so Frappe checks the row
+        # against the real page.
+        page = self.public.name
+        for parenttype in SPELLINGS:
+            row = {**new_row(page), "parenttype": parenttype}
+            with self.subTest(parenttype=parenttype):
+                self.assertRefused(ROW_TYPE, client_save_as, AGENT, row)
+                self.assertRefused(ROW_TYPE, savedocs_as, AGENT, row)
+                self.assertRefused(ROW_TYPE, insert_row_past_permissions_as, AGENT, row)
+                self.assertRefused(ROW_TYPE, client_save_as, MANAGER, row)
+                self.assertRefused(ROW_TYPE, client_save_as, SYSTEM_MANAGER, row)
+        self.assertNotPlanted(page)
+
+    def test_the_page_rule_holds_for_any_spelling_on_its_own(self) -> None:
+        # Without check_row_parent: the guard called alone, and a delete, which
+        # only check_workspace_row sees.
+        for parenttype in SPELLINGS:
+            row = frappe.get_doc(
+                {**new_row(self.public.name), "parenttype": parenttype}
+            )
+            with self.subTest(parenttype=parenttype):
+                self.assertRefused(PAGE, as_user, AGENT, check_workspace_row, row)
+        stored = row_of(self.public.name)
+        frappe.db.set_value("Workspace Shortcut", stored, "parenttype", "workspace")
+        self.assertRefused(PAGE, delete_row_as, AGENT, stored, ignore_permissions=True)
+        self.assertTrue(frappe.db.exists("Workspace Shortcut", stored))
 
     def test_agent_changes_rows_of_their_own_page(self) -> None:
         page = self.own.name
@@ -458,6 +500,80 @@ class TestWorkspaceRows(WorkspaceRowsCase):
         )
 
 
+class TestRowParent(WorkspaceRowsCase):
+    """check_row_parent: a row saved on its own names its parent's DocType
+    exactly, and only a System Manager moves a stored row."""
+
+    def test_a_workspace_manager_can_not_move_a_row(self) -> None:
+        row = row_of(self.others.name)
+        moved = stored_row("Workspace Shortcut", row, parent=self.public.name)
+        self.assertRefused(ROW_MOVED, client_save_as, MANAGER, moved)
+        role = frappe.db.get_value(
+            "Has Role", {"parenttype": "User", "parent": OTHER, "role": "Agent"}
+        )
+        moved = stored_row(
+            "Has Role",
+            role,
+            parenttype="Workspace",
+            parent=self.public.name,
+            parentfield="roles",
+        )
+        self.assertRefused(ROW_MOVED, client_save_as, MANAGER, moved)
+        self.assertEqual(
+            frappe.db.get_value("Workspace Shortcut", row, "parent"), self.others.name
+        )
+        self.assertEqual(
+            frappe.db.get_value("Has Role", role, ["parenttype", "parent"]),
+            ("User", OTHER),
+        )
+
+    def test_the_guard_refuses_another_spelling_on_its_own(self) -> None:
+        for parenttype in SPELLINGS:
+            row = frappe.get_doc({**new_row(self.own.name), "parenttype": parenttype})
+            with self.subTest(parenttype=parenttype):
+                self.assertRefused(ROW_TYPE, check_row_parent, row)
+        # A parenttype naming no DocType, as DefaultValue's do, is left alone.
+        check_row_parent(
+            frappe.get_doc({**new_row(self.own.name), "parenttype": "__default"})
+        )
+
+    def test_another_doctypes_row_saved_in_place_is_left_alone(self) -> None:
+        # The agent may write their own board; neither guard stops a row of it.
+        board = insert_as(
+            AGENT,
+            {
+                "doctype": "Kanban Board",
+                "kanban_board_name": "Row Parent Board",
+                "reference_doctype": "ToDo",
+                "field_name": "status",
+                "columns": [{"column_name": "Open"}],
+            },
+        )
+        column = board["columns"][0]["name"]
+        changed = stored_row("Kanban Board Column", column, indicator="Red")
+        client_save_as(AGENT, changed)
+        self.assertEqual(
+            frappe.db.get_value("Kanban Board Column", column, "indicator"), "Red"
+        )
+
+    def test_setting_up_writes_any_page_and_row(self) -> None:
+        with frappe_flag("in_migrate"):
+            insert_row_past_permissions_as(AGENT, new_row(self.public.name))
+            row = row_of(self.others.name)
+            client_save_as(
+                AGENT, stored_row("Workspace Shortcut", row, parent=self.own.name)
+            )
+            insert_past_permissions_as(AGENT, private_page("Migrated", AGENT, public=1))
+        self.assertTrue(
+            frappe.db.exists(
+                "Workspace Shortcut", {"parent": self.public.name, "label": "Planted"}
+            )
+        )
+        self.assertEqual(
+            frappe.db.get_value("Workspace Shortcut", row, "parent"), self.own.name
+        )
+
+
 def copy_of(title, public=0):
     return json.dumps(
         {
@@ -488,9 +604,8 @@ class TestDuplicatePage(WorkspaceRowsCase):
         self.assertTrue(row_of(copy.name))
 
     def test_agent_can_not_duplicate_someone_elses_page(self) -> None:
-        self.assertRefused(
-            as_user, AGENT, duplicate_page, self.others.name, copy_of("Copy")
-        )
+        with self.assertRaises(frappe.PermissionError):
+            as_user(AGENT, duplicate_page, self.others.name, copy_of("Copy"))
         self.assertFalse(frappe.db.exists("Workspace", f"Copy-{AGENT}"))
 
     def test_agent_can_not_duplicate_as_a_public_page(self) -> None:
