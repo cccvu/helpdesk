@@ -3,7 +3,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.onboarding import mark_persona_captured
 from helpdesk.overrides.user_invitation import HelpdeskUserInvitation
-from helpdesk.test_utils import make_agent_manager
+from helpdesk.test_utils import create_user, make_agent_manager
 
 BRAND = "Acme Support"
 
@@ -63,6 +63,24 @@ class TestMarkPersonaCaptured(FrappeTestCase):
         mark_persona_captured(brand_name="   ")
         self.assertTrue(frappe.db.get_single_value("HD Settings", "persona_captured"))
         self.assertFalse(frappe.db.get_single_value("HD Settings", "brand_name"))
+
+    def test_system_manager_completes_onboarding(self):
+        email = create_user("onboarding.sysmanager@example.com").name
+        frappe.get_doc("User", email).add_roles("System Manager")
+        roles = frappe.get_roles(email)
+        self.assertNotIn("Administrator", roles)
+        frappe.set_user(email)
+        mark_persona_captured(brand_name=BRAND)
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            self._state(),
+            {
+                "brand_name": BRAND,
+                "persona_captured": 1,
+                "app_name": BRAND,
+                "site_name": BRAND,
+            },
+        )
 
     def test_agent_manager_is_refused_and_nothing_changes(self):
         before = self._state()

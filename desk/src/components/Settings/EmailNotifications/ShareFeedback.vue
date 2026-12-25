@@ -68,13 +68,14 @@ const updateSettings = createResource({
   url: "helpdesk.api.settings.email_notifications.update_share_feedback",
   method: "PUT",
   auto: false,
+  // A refused save is shown by the global error handler.
   onSuccess(_data: Data) {
+    toast.success(__("Settings updated successfully."));
     compRef.value.resetUnsavedChanges();
   },
 });
 
 function onSubmit() {
-  toast.success(__("Settings updated successfully."));
   return updateSettings.submit({
     ticket_status: ticketStatus.value,
     enabled: enabled.value,

@@ -84,6 +84,9 @@ def create_update_field_dependency(
     script_doc.script = script
     script_doc.save()
 
+    # A disabled script has no field rules: turning it off removes them.
+    if not script_doc.enabled:
+        return
     handle_fields_criteria(
         parent_field, child_field, fields_criteria, old_fields_criteria
     )
@@ -134,6 +137,38 @@ def build_field_dependency_script(
     script += "//FieldsCriteria: " + frappe.as_json(fields_criteria) + "\n"
     script += "//JSON: " + frappe.as_json(parent_child_mapping) + "\n"
     return script
+
+
+def rebuild_field_dependency_script(name, script):
+    """Returns the script the current generator writes for the field
+    dependency `name`, from the mapping and criteria kept in the trailer lines
+    of `script`, or None if it can't be rebuilt: the name doesn't name two
+    different Link or Select fields of HD Ticket, or the mapping can't be read.
+    A missing or unreadable criteria line is written as `null`, which reads
+    back as no criteria."""
+    parts = (name or "").split("-")
+    if len(parts) != 3 or parts[0] != "Field Dependency":
+        return None
+    _, parent_field, child_field = parts
+
+    mapping = get_parent_child_mapping(script)
+    if not isinstance(mapping, str):
+        return None
+    criteria = get_fields_criteria(script)
+    if not isinstance(criteria, str):
+        criteria = None
+
+    # A refusal here is an answer, not a message for the user.
+    muted = frappe.flags.mute_messages
+    frappe.flags.mute_messages = True
+    try:
+        return build_field_dependency_script(
+            parent_field, child_field, mapping, criteria
+        )
+    except frappe.ValidationError:
+        return None
+    finally:
+        frappe.flags.mute_messages = muted
 
 
 def validate_dependency_fields(parent_field, child_field):

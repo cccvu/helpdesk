@@ -139,7 +139,11 @@ import {
   toast,
 } from "frappe-ui";
 import EmptyState from "@/components/EmptyState.vue";
-import { getFieldDependencyLabel, ConfirmDelete } from "@/utils";
+import {
+  getFieldDependencyLabel,
+  ConfirmDelete,
+  getErrorMessage,
+} from "@/utils";
 import { onMounted, ref } from "vue";
 import { fieldDependenciesList } from "./fieldDependency";
 import FieldDependencyIcon from "@/components/icons/FieldDependencyIcon.vue";
@@ -180,9 +184,12 @@ function handleSwitchToggle(row: any, value: boolean) {
       onSuccess: () => {
         toast.success(__("Field dependency updated successfully."));
       },
-      onError: () => {
+      onError: (error) => {
         row.enabled = !value;
-        toast.error(__("Failed to update field dependency."));
+        toast.error(
+          (error && getErrorMessage(error)) ||
+            __("Failed to update field dependency.")
+        );
       },
     }
   );

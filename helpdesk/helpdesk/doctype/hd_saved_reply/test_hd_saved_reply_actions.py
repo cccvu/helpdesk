@@ -3,6 +3,7 @@
 
 import html
 import json
+import time
 
 import frappe
 from frappe.cache_manager import clear_doctype_map
@@ -11,6 +12,7 @@ from frappe.tests.utils import FrappeTestCase
 from helpdesk.api.saved_replies import (
     apply_saved_reply_actions,
     get_rendered_saved_reply,
+    html_to_text,
 )
 from helpdesk.test_utils import make_agent, make_status, make_team, make_ticket
 
@@ -428,6 +430,23 @@ class TestSavedReplyPlaceholders(FrappeTestCase):
             "{{ description }}", description="<p>Line <strong>one</strong></p>"
         )
         self.assertEqual(message, "Line one")
+
+    def test_rich_text_keeps_paragraphs_apart(self):
+        message, ticket = self.render(
+            "[{{ description }}]",
+            description="<p>a</p><p>b<br>c</p><ul><li>d</li><li>e</li></ul>",
+        )
+        self.assertEqual(message, "[a b c d e]")
+
+    def test_rich_text_to_plain_text_is_linear(self):
+        # Many `<` with no `>` would make strip_html's `<[^>]*>` rescan the
+        # rest of the text from each one. These sizes keep such a pattern well
+        # over the limit, yet let it finish in seconds, so the test fails.
+        for text in ("<" * 180_000, "<br" * 60_000, "</p" * 60_000):
+            with self.subTest(text=text[:6]):
+                started = time.perf_counter()
+                html_to_text(text)
+                self.assertLess(time.perf_counter() - started, 0.5)
 
     def test_user_fields_outside_the_list_are_not_filled(self):
         text = "{{ api_key }} {{ last_ip }} {{ roles }} {{ user_type }}"

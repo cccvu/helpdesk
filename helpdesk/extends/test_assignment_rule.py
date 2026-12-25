@@ -203,7 +203,8 @@ class TestAssignmentRuleDescription(FrappeTestCase):
             '{{ frappe.get_doc({"doctype": "ToDo", "description": "Test AR made"}).insert() }}',
             '{{ frappe.db.sql("select 1") }}',
             "{{ frappe.session.user }}",
-            "{{ doc.subject }}{{ ''.__class__ }}",
+            # `subject` is defined, so the probe walks from a real value
+            "{{ subject.__class__.__mro__[1].__subclasses__() }}",
         )
         for template in templates:
             with self.subTest(template=template):

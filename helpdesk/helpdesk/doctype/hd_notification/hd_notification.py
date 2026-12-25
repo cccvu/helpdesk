@@ -2,6 +2,7 @@ import frappe
 from frappe.model.document import Document
 
 from helpdesk.file_access import disarm_embeds
+from helpdesk.utils import is_system_manager
 
 
 class HDNotification(Document):
@@ -81,7 +82,7 @@ def has_permission(doc, ptype=None, user=None):
     creates or changes notifications. System Managers are unrestricted.
     Judged by the stored recipient when the notification is stored."""
     user = user or frappe.session.user
-    if "System Manager" in frappe.get_roles(user):
+    if is_system_manager(user):
         return True
     if ptype in SERVER_ONLY:
         return False
@@ -98,6 +99,6 @@ def permission_query(user=None):
     """List only the user's own notifications, except for System Managers.
     Also called for Administrator, who has every role."""
     user = user or frappe.session.user
-    if "System Manager" in frappe.get_roles(user):
+    if is_system_manager(user):
         return ""
     return f"`tabHD Notification`.user_to = {frappe.db.escape(user)}"

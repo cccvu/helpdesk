@@ -54,6 +54,7 @@ from helpdesk.test_utils import (
     get_current_week_monday,
     get_latest_ticket_communication,
     get_priority_response_resolution_time,
+    get_ticket_series_current,
     insert_as,
     make_agent,
     make_agent_manager,
@@ -64,6 +65,7 @@ from helpdesk.test_utils import (
     make_team,
     make_ticket,
     remove_holidays,
+    set_ticket_series_current,
     set_ticket_status_and_communication_date,
     set_value_as,
     ticket_reader_role,
@@ -1804,6 +1806,108 @@ class TestHDTicket(FrappeTestCase):
             [(ACK_FAILED, "HD Ticket", ticket.name)],
         )
 
+    def test_acknowledgement_deadlock_or_timeout_fails_the_ticket(self):
+        """The transaction is lost, so the caller must retry it: not a log."""
+        for error in (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+            with self.subTest(error=error.__name__):
+
+                def sendmail(**kwargs):
+                    if is_acknowledgement(kwargs):
+                        raise error
+
+                before = set(frappe.get_all("Error Log", pluck="name"))
+                with (
+                    acknowledgement_on(),
+                    patch("frappe.sendmail", side_effect=sendmail),
+                    self.assertRaises(error),
+                ):
+                    make_ticket()
+                self.assertEqual(new_error_logs(before), [])
+
+    def test_mail_failure_logs_hold_no_ticket_secrets(self):
+        """A failed acknowledgement or feedback email logs its traceback without
+        frame variables, which would copy the ticket's key and requester."""
+
+        def sendmail(**kwargs):
+            raise Exception("mail server refused the message")
+
+        requester = create_user("log_secrets_requester@example.com").name
+        before = set(frappe.get_all("Error Log", pluck="name"))
+        # Frappe only adds frame variables to tracebacks in developer mode.
+        with (
+            patch.dict(frappe.conf, {"developer_mode": 1}),
+            patch("frappe.sendmail", side_effect=sendmail),
+        ):
+            with acknowledgement_on():
+                ticket = make_ticket(raised_by=requester)
+            with feedback_on():
+                close_ticket(ticket)
+
+        key = frappe.db.get_value("HD Ticket", ticket.name, "key")
+        self.assertTrue(key)
+        logs = frappe.get_all(
+            "Error Log",
+            filters={"name": ["in", [log.name for log in new_error_logs(before)]]},
+            fields=["method", "error"],
+        )
+        self.assertEqual(
+            sorted(log.method for log in logs), sorted([ACK_FAILED, FEEDBACK_FAILED])
+        )
+        for log in logs:
+            with self.subTest(method=log.method):
+                self.assertIn("mail server refused the message", log.error)
+                self.assertNotIn(key, log.error)
+                self.assertNotIn(requester, log.error)
+
+    def test_broken_acknowledgement_content_shows_no_message(self):
+        """A template error is logged against the ticket, not shown to whoever
+        created it, and the default content is sent instead."""
+        frappe.local.message_log = []
+        before = set(frappe.get_all("Error Log", pluck="name"))
+        with (
+            acknowledgement_on(),
+            hd_settings(acknowledgement_email_content="<p>{{ doc.name </p>"),
+            patch("frappe.sendmail") as sendmail,
+        ):
+            ticket = make_ticket()
+
+        self.assertTrue(frappe.db.exists("HD Ticket", ticket.name))
+        self.assertEqual(frappe.get_message_log(), [])
+        [sent] = acknowledgements(sendmail)
+        self.assertIn(f"<strong>Ticket ID:</strong> {ticket.name}", sent["message"])
+        self.assertEqual(
+            [
+                (log.method, log.reference_doctype, log.reference_name)
+                for log in new_error_logs(before)
+            ],
+            [(TEMPLATE_FAILED, "HD Ticket", ticket.name)],
+        )
+
+    def test_template_failure_log_holds_no_ticket_secrets(self):
+        """The template's context holds the ticket, so its error log must not
+        list frame variables."""
+        requester = create_user("log_secrets_requester@example.com").name
+        before = set(frappe.get_all("Error Log", pluck="name"))
+        # Frappe only adds frame variables to tracebacks in developer mode.
+        with (
+            patch.dict(frappe.conf, {"developer_mode": 1}),
+            acknowledgement_on(),
+            hd_settings(acknowledgement_email_content="<p>{{ doc.name </p>"),
+            patch("frappe.sendmail"),
+        ):
+            ticket = make_ticket(raised_by=requester)
+
+        key = frappe.db.get_value("HD Ticket", ticket.name, "key")
+        self.assertTrue(key)
+        [log] = frappe.get_all(
+            "Error Log",
+            filters={"name": ["in", [log.name for log in new_error_logs(before)]]},
+            fields=["method", "error"],
+        )
+        self.assertEqual(log.method, TEMPLATE_FAILED)
+        self.assertNotIn(key, log.error)
+        self.assertNotIn(requester, log.error)
+
     def test_acknowledgement_content_renders_with_data_only(self):
         """Content that reaches for anything but the ticket's data is logged
         against the ticket, and the default content is sent instead."""
@@ -1951,15 +2055,19 @@ class TestHDTicket(FrappeTestCase):
             [(FEEDBACK_FAILED, "HD Ticket", ticket.name)],
         )
 
-    def test_feedback_deadlock_fails_the_save(self):
+    def test_feedback_deadlock_or_timeout_fails_the_save(self):
         """A deadlock loses the transaction, so the caller must retry it."""
-        ticket = make_ticket()
-        with (
-            feedback_on(),
-            patch("frappe.sendmail", side_effect=frappe.QueryDeadlockError),
-            self.assertRaises(frappe.QueryDeadlockError),
-        ):
-            close_ticket(ticket)
+        for error in (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+            with self.subTest(error=error.__name__):
+                ticket = make_ticket()
+                before = set(frappe.get_all("Error Log", pluck="name"))
+                with (
+                    feedback_on(),
+                    patch("frappe.sendmail", side_effect=error),
+                    self.assertRaises(error),
+                ):
+                    close_ticket(ticket)
+                self.assertEqual(new_error_logs(before), [])
 
     def test_no_feedback_email_for_a_merged_ticket(self):
         source = make_ticket(subject="Source")
@@ -3758,6 +3866,27 @@ class TestTicketDeleteRights(FrappeTestCase):
         delete_dynamic_links("HD Ticket", deleted)
         self.assertTrue(frappe.db.exists("ToDo", todo))
         self.assertTrue(frappe.db.exists("Comment", comment))
+
+    def delete_numbered_ticket(self, name: str):
+        """Import a ticket named `name`, as an admin's data import can, and
+        delete it."""
+        with patch.dict(frappe.flags, {"in_import": True}):
+            ticket = make_ticket(raised_by=self.requester, name=name)
+        self.assertEqual(ticket.name, name)
+        delete_doc_as("Administrator", "HD Ticket", name)
+        self.assertFalse(frappe.db.exists("HD Ticket", name))
+
+    def test_deleting_a_number_the_series_cannot_hold_keeps_the_series(self):
+        """The series counter is a signed 32-bit int."""
+        self.addCleanup(set_ticket_series_current, get_ticket_series_current())
+        current = get_ticket_series_current()
+        for name in ("2147483648", "9999999999", "99999999999"):
+            with self.subTest(name=name):
+                self.delete_numbered_ticket(name)
+                self.assertEqual(get_ticket_series_current(), current)
+
+        self.delete_numbered_ticket("2147483647")
+        self.assertEqual(get_ticket_series_current(), 2147483647)
 
     def test_requester_and_owner_cannot_delete(self):
         ticket = frappe.get_doc("HD Ticket", self.ticket)

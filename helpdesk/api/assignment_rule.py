@@ -1,5 +1,7 @@
 import frappe
 
+from helpdesk.utils import is_system_manager
+
 
 @frappe.whitelist()
 def get_assignment_rules_list():
@@ -10,9 +12,7 @@ def get_assignment_rules_list():
         )
 
     # Rules for other documents are System Managers' to manage
-    filters = (
-        {} if "System Manager" in frappe.get_roles() else {"document_type": "HD Ticket"}
-    )
+    filters = {} if is_system_manager() else {"document_type": "HD Ticket"}
     assignment_rules = frappe.get_list(
         "Assignment Rule",
         fields=["name", "description", "disabled", "priority"],

@@ -248,9 +248,11 @@ const saveSettings = async () => {
   if (isWebsiteSettingsChanged.value) {
     promises.push(saveWebsiteSettingsResource.submit());
   }
-  await Promise.allSettled(promises).then(() => {
+  // A refused save is shown by the global error handler.
+  const results = await Promise.allSettled(promises);
+  if (results.every((result) => result.status === "fulfilled")) {
     toast.success(__("Settings updated"));
-  });
+  }
 };
 
 const toggleFields = [

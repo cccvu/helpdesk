@@ -11,7 +11,7 @@ from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import cint
 
-from helpdesk.utils import agent_only, capture_event
+from helpdesk.utils import agent_only, capture_event, is_system_manager
 
 ASSIGNMENT_DAYS = [
     "Monday",
@@ -40,7 +40,7 @@ class HDTeam(Document):
         """Only System Managers point a team at another Assignment Rule: the
         team's hooks rewrite and delete its rule with ignore_permissions.
         Helpdesk links the rule it creates with db_set, which skips this."""
-        if "System Manager" in frappe.get_roles():
+        if is_system_manager():
             return
         before = self.get_doc_before_save()
         previous = (

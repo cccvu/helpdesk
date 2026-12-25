@@ -5,7 +5,7 @@ from frappe import _
 from frappe.cache_manager import get_doctype_map_key
 from frappe.utils import escape_html, get_absolute_url
 
-from helpdesk.utils import is_json_valid
+from helpdesk.utils import is_json_valid, is_system_manager
 
 
 def on_assignment_rule_trash(doc, event):
@@ -58,18 +58,7 @@ def on_assignment_rule_before_rename(doc, event, old, new, merge=False):
     """A rename skips validate, and a merge points every link to `old` (a
     team's, for one) at `new`: only System Managers rename or merge rules for
     other documents."""
-    if "System Manager" in frappe.get_roles():
-        return
-    document_types = {doc.document_type}
-    if merge:
-        document_types.add(frappe.db.get_value("Assignment Rule", new, "document_type"))
-    if document_types != {"HD Ticket"}:
-        frappe.throw(
-            _(
-                "Only a System Manager can set up assignment rules for documents other than tickets"
-            ),
-            frappe.PermissionError,
-        )
+    validate_document_type(doc, merge_into=new if merge else None)
 
 
 def on_assignment_rule_validate(doc, event):
@@ -94,14 +83,19 @@ def on_assignment_rule_validate(doc, event):
     validate_users(doc)
 
 
-def validate_document_type(doc):
+def validate_document_type(doc, merge_into: str | None = None):
     """Only System Managers set up rules for documents other than tickets, or
-    change such a rule. A rule assigns and shares the documents it matches and
-    renders their fields into the assignment."""
-    if "System Manager" in frappe.get_roles():
+    change such a rule (or merge one into `merge_into`). A rule assigns and
+    shares the documents it matches and renders their fields into the
+    assignment."""
+    if is_system_manager():
         return
 
     document_types = {doc.document_type}
+    if merge_into:
+        document_types.add(
+            frappe.db.get_value("Assignment Rule", merge_into, "document_type")
+        )
     if not doc.is_new():
         before = doc.get_doc_before_save()
         document_types.add(

@@ -36,7 +36,9 @@ const updateSettings = createResource({
   url: "helpdesk.api.settings.email_notifications.update_acknowledgement",
   method: "PUT",
   auto: false,
+  // A refused save is shown by the global error handler.
   onSuccess(data: BaseSettings) {
+    toast.success(__("Settings updated successfully."));
     enabled.value = data.enabled;
     content.value = data.content;
     compRef.value.resetUnsavedChanges();
@@ -44,7 +46,6 @@ const updateSettings = createResource({
 });
 
 function onSubmit() {
-  toast.success(__("Settings updated successfully."));
   return updateSettings.submit({
     enabled: enabled.value,
     content: content.value,

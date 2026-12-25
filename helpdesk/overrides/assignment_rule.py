@@ -60,7 +60,7 @@ class HelpdeskAssignmentRule(AssignmentRule):
                 description=render_data_template(
                     self.description,
                     doc,
-                    fallback=_("Automatic Assignment"),
+                    default=_("Automatic Assignment"),
                     title=_("Assignment description could not be rendered"),
                     reference_doctype=doc.get("doctype"),
                     reference_name=doc.get("name"),

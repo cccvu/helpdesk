@@ -52,6 +52,16 @@ def is_admin(user: str = None) -> bool:
     return user == "Administrator"
 
 
+def is_system_manager(user: str | None = None) -> bool:
+    """
+    Check whether `user` has the System Manager role (Administrator has every role)
+
+    :param user: User to check against, defaults to current user
+    :return: Whether `user` is a System Manager
+    """
+    return "System Manager" in frappe.get_roles(user)
+
+
 def is_agent(user: str | None = None) -> bool:
     """
     Check whether `user` is an agent

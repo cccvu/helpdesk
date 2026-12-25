@@ -3,12 +3,15 @@
 
 import ast
 import json
+import re
 
 import frappe
+from frappe.client import set_value as client_set_value
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.settings.field_dependency import (
     add_function_to_script,
+    build_field_dependency_script,
     generate_on_change_function,
     get_df_expression,
     get_field_dependency,
@@ -465,6 +468,7 @@ class TestFieldDependencyScripts(FrappeTestCase):
         no_trailer = "Field Dependency-ticket_type-contact"
         insert_standard_script(no_trailer, "// written by hand\n")
         before = snapshot(SEEDED_SCRIPTS)
+        frappe.db.delete("Error Log", {"reference_doctype": "HD Form Script"})
 
         execute()
 
@@ -486,7 +490,13 @@ class TestFieldDependencyScripts(FrappeTestCase):
         for name in (wrong_field, no_trailer):
             self.assertEqual(after[name]["enabled"], 0)
             self.assertEqual(after[name]["script"], before[name]["script"])
-            self.assertEqual(after[name]["modified"], before[name]["modified"])
+            self.assertEqual(
+                frappe.db.count(
+                    "Error Log",
+                    {"reference_doctype": "HD Form Script", "reference_name": name},
+                ),
+                1,
+            )
 
         execute()
         self.assertEqual(snapshot(SEEDED_SCRIPTS), after)
@@ -507,6 +517,98 @@ class TestFieldDependencyScripts(FrappeTestCase):
         execute()
         self.assertEqual(snapshot([TEST_SCRIPT]), after)
 
+    def test_patch_turns_off_a_script_the_way_the_settings_page_does(self):
+        from helpdesk.patches.regenerate_field_dependency_scripts import execute
+
+        create_field_dependency(
+            TEST_PARENT, TEST_CHILD, '{"Bug":["A"]}', json.dumps(ANY_CRITERIA)
+        )
+        self.assertEqual(child_rules(), (ANY_EXPRESSION, ANY_EXPRESSION))
+        script = frappe.db.get_value("HD Form Script", TEST_SCRIPT, "script")
+        unreadable = MAPPING_TRAILER.sub("//JSON: not json", script)
+        frappe.db.set_value("HD Form Script", TEST_SCRIPT, "script", unreadable)
+
+        execute()
+
+        self.assertEqual(
+            frappe.db.get_value("HD Form Script", TEST_SCRIPT, "enabled"), 0
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Form Script", TEST_SCRIPT, "script"), unreadable
+        )
+        self.assertEqual(child_rules(), (None, None))
+
+    def test_turning_a_script_off_removes_the_child_field_rules(self):
+        create_field_dependency(
+            TEST_PARENT, TEST_CHILD, '{"Bug":["A"]}', json.dumps(ANY_CRITERIA)
+        )
+        client_set_value("HD Form Script", TEST_SCRIPT, "enabled", 0)
+        self.assertEqual(child_rules(), (None, None))
+
+    def test_saving_a_disabled_dependency_applies_no_child_field_rules(self):
+        def save(criteria, enabled):
+            create_field_dependency(
+                TEST_PARENT, TEST_CHILD, '{"Bug":["A"]}', criteria, enabled
+            )
+
+        any_criteria = json.dumps(ANY_CRITERIA)
+        bug_criteria = json.dumps(
+            {
+                rule: {"enabled": True, "value": [{"label": "Bug", "value": "Bug"}]}
+                for rule in ("display", "mandatory")
+            }
+        )
+        bug_rules = (f"eval:['Bug'].includes(doc.{TEST_PARENT})",) * 2
+
+        save(any_criteria, 0)
+        self.assertEqual(child_rules(), (None, None), "created disabled")
+        save(any_criteria, 1)
+        self.assertEqual(child_rules(), (ANY_EXPRESSION, ANY_EXPRESSION))
+        save(bug_criteria, 0)
+        self.assertEqual(child_rules(), (None, None), "disabled and edited")
+        save(any_criteria, 0)
+        self.assertEqual(child_rules(), (None, None), "edited while disabled")
+        save(bug_criteria, 1)
+        self.assertEqual(child_rules(), bug_rules, "enabled and edited")
+
+    def test_turning_a_script_on_regenerates_it(self):
+        mapping = json.dumps({'Q"uote': ["A"]})
+        criteria = json.dumps(ANY_CRITERIA)
+        insert_standard_script(
+            TEST_SCRIPT,
+            legacy_script(TEST_PARENT, TEST_CHILD, mapping, criteria),
+            enabled=0,
+        )
+        client_set_value("HD Form Script", TEST_SCRIPT, "enabled", 1)
+        self.assertEqual(
+            frappe.db.get_value("HD Form Script", TEST_SCRIPT, "script"),
+            build_field_dependency_script(TEST_PARENT, TEST_CHILD, mapping, criteria),
+        )
+        self.assertEqual(child_rules(), (ANY_EXPRESSION, ANY_EXPRESSION))
+
+    def test_a_script_that_cant_be_rebuilt_is_not_turned_on(self):
+        valid = legacy_script(TEST_PARENT, TEST_CHILD, '{"Bug":["A"]}', "{}")
+        cases = {
+            "Field Dependency-ticket_type-subject": legacy_script(
+                TEST_PARENT, "subject", '{"Bug":["A"]}', "{}"
+            ),
+            "Field Dependency-ticket_type-contact": "// written by hand\n",
+            TEST_SCRIPT: MAPPING_TRAILER.sub('//JSON: "{}"', valid),
+        }
+        for name, script in cases.items():
+            with self.subTest(name=name):
+                insert_standard_script(name, script, enabled=0)
+                frappe.local.message_log = []
+                with self.assertRaises(frappe.ValidationError):
+                    client_set_value("HD Form Script", name, "enabled", 1)
+                # Only the refusal is shown, not the rebuild's own checks.
+                self.assertEqual(len(frappe.local.message_log), 1)
+                self.assertEqual(
+                    frappe.db.get_value("HD Form Script", name, ["enabled", "script"]),
+                    (0, script),
+                )
+        frappe.local.message_log = []
+
     def test_only_system_managers_change_form_scripts(self):
         path = frappe.get_app_path(
             "helpdesk", "helpdesk", "doctype", "hd_form_script", "hd_form_script.json"
@@ -519,6 +621,21 @@ class TestFieldDependencyScripts(FrappeTestCase):
         for right in ("create", "write", "delete", "share"):
             self.assertEqual(perms["System Manager"].get(right), 1)
         self.assertEqual(set(perms), {"System Manager", "Agent Manager"})
+
+
+ANY_CRITERIA = {
+    "display": {"enabled": True, "value": [{"label": "Any", "value": "Any"}]},
+    "mandatory": {"enabled": True, "value": [{"label": "Any", "value": "Any"}]},
+}
+ANY_EXPRESSION = f"eval:doc.{TEST_PARENT} != ''"
+MAPPING_TRAILER = re.compile(r"^//JSON: .*$", re.M)
+
+
+def child_rules():
+    """The child field's display and mandatory rules, as the form sees them."""
+    frappe.clear_cache(doctype="HD Ticket")
+    field = frappe.get_meta("HD Ticket").get_field(TEST_CHILD)
+    return (field.depends_on or None, field.mandatory_depends_on or None)
 
 
 def insert_standard_script(name, script, enabled=1):

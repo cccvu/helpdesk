@@ -10,10 +10,14 @@ from frappe.utils import get_datetime
 
 from helpdesk.data_template import (
     FILTERS,
+    MAX_INT_BITS,
+    MAX_REPEAT_LENGTH,
     PLAIN_TYPES,
     UTILS,
+    check_binop,
     get_environment,
     render_data_template,
+    template_error,
     translate,
 )
 from helpdesk.helpdesk.doctype.hd_settings.helpers import (
@@ -89,7 +93,7 @@ def captured_values(context: dict) -> dict:
         "helpdesk.data_template.get_environment",
         return_value=MagicMock(from_string=from_string),
     ):
-        render_data_template("x", context, fallback=None, title=TITLE)
+        render_data_template("x", context, title=TITLE)
     return seen
 
 
@@ -102,7 +106,7 @@ class TestDataTemplate(FrappeTestCase):
         frappe.set_user("Administrator")
 
     def render(self, template, context, **kwargs):
-        kwargs.setdefault("fallback", FALLBACK)
+        kwargs.setdefault("default", FALLBACK)
         kwargs.setdefault("title", TITLE)
         return render_data_template(template, context, **kwargs)
 
@@ -339,6 +343,114 @@ class TestDataTemplate(FrappeTestCase):
             self.assertEqual(new_error_logs(before), [])
 
     def test_messages_stay_muted_and_are_restored(self):
-        frappe.flags.mute_messages = False
-        self.render('{{ frappe.utils.getdate("junk") }}', {})
-        self.assertFalse(frappe.flags.mute_messages)
+        self.addCleanup(setattr, frappe.flags, "mute_messages", False)
+        for muted in (False, True):
+            with self.subTest(muted=muted):
+                frappe.flags.mute_messages = muted
+                self.render('{{ frappe.utils.getdate("junk") }}', {})
+                self.assertIs(frappe.flags.mute_messages, muted)
+                template_error('{{ frappe.utils.getdate("junk") }}', {})
+                self.assertIs(frappe.flags.mute_messages, muted)
+
+    def test_arithmetic_renders(self):
+        for template, expected in (
+            ("{{ 6 * 7 }}", "42"),
+            ("{{ 2 ** 10 }}", "1024"),
+            ("{{ 2 ** -1 }}", "0.5"),
+            ("{{ 1.5 * 2 }}", "3.0"),
+            ("{{ (-1) ** 1000001 }}", "-1"),
+            ("{{ '-' * 5 }}", "-----"),
+            ("{{ 3 * 'ab' }}", "ababab"),
+            ("{{ ([0] * 3) | length }}", "3"),
+            ("{{ doc.n * 2 }}", "8"),
+            (f"{{{{ ('x' * {MAX_REPEAT_LENGTH}) | length }}}}", str(MAX_REPEAT_LENGTH)),
+            ("{{ (['ab'] * 3) | join }}", "ababab"),
+            ("{{ ([[1, 2], 3] * 2) | length }}", "4"),
+            ("{{ ([[]] * 3) | length }}", "3"),
+            (
+                f"{{{{ (['x' * 100] * {MAX_REPEAT_LENGTH // 100}) | length }}}}",
+                str(MAX_REPEAT_LENGTH // 100),
+            ),
+        ):
+            with self.subTest(template=template):
+                self.assertEqual(self.render(template, {"doc": {"n": 4}}), expected)
+
+    def test_oversized_products_and_powers_fall_back(self):
+        """Each would build a value large enough to exhaust memory or CPU."""
+        for template in (
+            "{{ 'x' * 10**11 }}",
+            "{{ 10**11 * 'x' }}",
+            "{{ [0] * 10**9 }}",
+            f"{{{{ 'xy' * {MAX_REPEAT_LENGTH // 2 + 1} }}}}",
+            # Jinja's ** is left-associative: 10**10**10 is (10**10)**10
+            "{{ 10**(10**10) }}",
+            "{{ 2 ** (10**12) }}",
+            f"{{{{ 2 ** {MAX_INT_BITS + 1} }}}}",
+            f"{{% set n = 2 ** {MAX_INT_BITS // 2 - 48} %}}{{{{ n * n * n }}}}",
+            "{% set n = 'x' * 50000 %}{{ n * 3 }}",
+            # a list of long strings, which a join or its text would spell out
+            "{{ ['x' * 100000] * 100000 }}",
+            "{{ (['x' * 100000] * 100000) | join }}",
+            "{{ ([('x' * 100000)] * 100000) | join }}",
+            "{{ (('x' * 100000,) * 100000) | join }}",
+            "{{ [[0] * 100000] * 100000 }}",
+            f"{{{{ ['x' * 101] * {MAX_REPEAT_LENGTH // 100} }}}}",
+            "{{ [[]] * 10**9 }}",
+        ):
+            with self.subTest(template=template):
+                self.assertEqual(self.render(template, {}), FALLBACK)
+                self.assertTrue(template_error(template, {}))
+
+    def test_a_repeat_counts_nested_sequences(self):
+        from jinja2.exceptions import SecurityError
+
+        for left, right in (
+            (["x" * MAX_REPEAT_LENGTH], 2),
+            (2, ("x" * MAX_REPEAT_LENGTH,)),
+            ([[0] * MAX_REPEAT_LENGTH], 2),
+            ([b"x" * 2, "y" * 2], MAX_REPEAT_LENGTH // 4 + 1),
+        ):
+            with self.subTest(left=type(left), right=type(right)):
+                with self.assertRaises(SecurityError):
+                    check_binop("*", left, right)
+        check_binop("*", ["x" * MAX_REPEAT_LENGTH], 1)
+        check_binop("*", [b"x" * 2, "y" * 2], MAX_REPEAT_LENGTH // 4)
+
+    def test_a_failed_template_renders_the_default_with_the_context(self):
+        rendered = self.render(
+            "{{ 1/0 }}", {"doc": {"name": "42"}}, default="Ticket {{ doc.name }}"
+        )
+        self.assertEqual(rendered, "Ticket 42")
+
+    def test_a_failed_default_renders_empty_and_is_logged(self):
+        before = error_log_names()
+        self.assertEqual(self.render("{{ 1/0 }}", {}, default="{{ 2/0 }}"), "")
+        self.assertEqual([log.method for log in new_error_logs(before)], [TITLE, TITLE])
+
+    def test_the_default_is_not_retried_for_itself(self):
+        before = error_log_names()
+        self.assertEqual(self.render("{{ 1/0 }}", {}, default="{{ 1/0 }}"), "")
+        self.assertEqual([log.method for log in new_error_logs(before)], [TITLE])
+
+    def test_an_empty_template_renders_empty_despite_a_default(self):
+        for template in (None, ""):
+            self.assertEqual(self.render(template, {}, default="default"), "")
+
+    def test_a_log_interval_logs_a_template_once(self):
+        template = f"{{{{ 1/0 }}}}{frappe.generate_hash()}"
+        other = f"{{{{ 1/0 }}}}{frappe.generate_hash()}"
+        before = error_log_names()
+        for _ in range(3):
+            self.assertEqual(self.render(template, {}, log_interval=60), FALLBACK)
+        self.render(other, {}, log_interval=60)
+        self.render(template, {})
+        self.assertEqual(len(new_error_logs(before)), 3)
+
+    def test_template_error_says_why(self):
+        self.assertIsNone(template_error("{{ doc.name }}", {"doc": {"name": "1"}}))
+        self.assertIn("ZeroDivisionError", template_error("{{ 1/0 }}", {}))
+        before = error_log_names()
+        messages = len(frappe.get_message_log())
+        self.assertTrue(template_error('{{ frappe.utils.getdate("junk") }}', {}))
+        self.assertEqual(new_error_logs(before), [])
+        self.assertEqual(len(frappe.get_message_log()), messages)
