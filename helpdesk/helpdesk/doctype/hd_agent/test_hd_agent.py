@@ -23,6 +23,7 @@ from helpdesk.test_utils import (
     make_ticket,
     set_agent_availability,
     set_agent_status_enabled,
+    share_doc_as,
     user_roles,
 )
 
@@ -196,6 +197,55 @@ class TestHDAgent(FrappeTestCase):
 
         self.assertTrue(frappe.has_permission("HD Agent", "read", doc=other))
         self.assertFalse(frappe.has_permission("HD Agent", "write", doc=other))
+
+    def test_agent_cannot_share_another_agents_record(self):
+        other = make_agent("shared_agent@test.com", first_name="Shared Agent")
+        set_agent_availability(other, "Active")
+
+        for rights in ({"write": 1}, {}):
+            with self.subTest(rights=rights), self.assertRaises(frappe.PermissionError):
+                share_doc_as(
+                    self.test_user, "HD Agent", other, self.test_user, **rights
+                )
+
+        self.assertFalse(
+            frappe.db.exists(
+                "DocShare",
+                {
+                    "share_doctype": "HD Agent",
+                    "share_name": other,
+                    "user": self.test_user,
+                },
+            )
+        )
+        with self.assertRaises(frappe.PermissionError):
+            self._set_availability_as(self.test_user, other, "Away")
+        self.assertEqual(
+            frappe.db.get_value("HD Agent", other, "availability"), "Active"
+        )
+
+    def test_share_permission_is_own_record_or_manager(self):
+        other = make_agent("share_check_agent@test.com", first_name="Share Check")
+        manager = make_agent_manager("share_check_manager@test.com")
+
+        frappe.set_user(self.test_user)
+        self.assertFalse(frappe.has_permission("HD Agent", "share", doc=other))
+        self.assertTrue(frappe.has_permission("HD Agent", "share", doc=self.test_user))
+        self.assertTrue(frappe.has_permission("HD Agent", "read", doc=other))
+
+        frappe.set_user(manager)
+        self.assertTrue(frappe.has_permission("HD Agent", "share", doc=other))
+
+    def test_manager_can_share_an_agents_record(self):
+        other = make_agent("manager_shared_agent@test.com", first_name="Shared")
+        manager = make_agent_manager("sharing_manager@test.com")
+
+        share = share_doc_as(manager, "HD Agent", other, self.test_user, write=1)
+        self.addCleanup(frappe.delete_doc, "DocShare", share.name, force=True)
+
+        self.assertTrue(share.write)
+        self._set_availability_as(self.test_user, other, "Away")
+        self.assertEqual(frappe.db.get_value("HD Agent", other, "availability"), "Away")
 
     # an availability that is not a configured HD Agent Status is rejected
     def test_availability_rejects_unknown_status(self):
