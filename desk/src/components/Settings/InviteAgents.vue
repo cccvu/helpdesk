@@ -104,6 +104,7 @@
 
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
+import { useOnboardingStep } from "@/composables/onboarding";
 import { useAuthStore } from "@/stores/auth";
 import { capture } from "@/telemetry";
 import { __ } from "@/translation";
@@ -116,15 +117,13 @@ import {
   createResource,
   toast,
 } from "frappe-ui";
-import { useOnboarding } from "frappe-ui/frappe";
 import { computed, ref } from "vue";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 
 const authStore = useAuthStore();
 const { isAdmin, isManager } = authStore;
 
-// @ts-expect-error
-const { updateOnboardingStep } = useOnboarding("helpdesk");
+const updateOnboardingStep = useOnboardingStep();
 
 const emails = ref("");
 

@@ -3214,6 +3214,66 @@ class TestHDTicket(FrappeTestCase):
         frappe.set_user("Administrator")
         self.assertEqual(ticket.raised_by, user_contact.get("user"))
 
+    def test_agent_set_requester_with_contact_becomes_ticket_contact(self):
+        email = "agent_set_requester@example.com"
+        contact = create_contact("Agent Set Requester", email, user=False)["contact"]
+        frappe.set_user(agent)
+        ticket = new(
+            {"subject": "For a contact", "description": "x", "raised_by": email}
+        )
+        frappe.set_user("Administrator")
+        self.assertEqual(ticket.contact, contact)
+
+    def test_agent_set_requester_is_stored_as_one_bare_address(self):
+        email = "requester@example.com"
+        typed_to_stored = {
+            email: email,
+            "  requester@example.com  ": email,
+            "Requester.Mixed@Example.COM": "Requester.Mixed@Example.COM",
+            "Jane Requester <requester@example.com>": email,
+            '"Requester, Jane" <requester@example.com>': email,
+        }
+        frappe.set_user(agent)
+        for typed, stored in typed_to_stored.items():
+            with self.subTest(typed=typed):
+                ticket = new(
+                    {"subject": "Shape", "description": "x", "raised_by": typed}
+                )
+                self.assertEqual(ticket.raised_by, stored)
+
+    def test_agent_set_requester_keeps_case_and_still_finds_contact(self):
+        contact = create_contact(
+            "Mixed Case Requester", "mixed_case_requester@example.com", user=False
+        )["contact"]
+        frappe.set_user(agent)
+        ticket = new(
+            {
+                "subject": "Mixed case",
+                "description": "x",
+                "raised_by": "Mixed <Mixed_Case_Requester@Example.com>",
+            }
+        )
+        frappe.set_user("Administrator")
+        self.assertEqual(ticket.raised_by, "Mixed_Case_Requester@Example.com")
+        self.assertEqual(ticket.contact, contact)
+
+    def test_agent_set_requester_refuses_lists_and_invalid_addresses(self):
+        refused = (
+            "a@example.com, b@example.com",
+            "a@example.com; b@example.com",
+            "a@example.com b@example.com",
+            "a@example.com <b@example.com>",
+            ["a@example.com"],
+            "not-an-address",
+            "Jane <>",
+            "x" * 700 + "@example.com",
+        )
+        frappe.set_user(agent)
+        for typed in refused:
+            with self.subTest(typed=typed):
+                with self.assertRaises(frappe.ValidationError):
+                    new({"subject": "Refused", "description": "x", "raised_by": typed})
+
     def tearDown(self):
         frappe.set_user("Administrator")
         remove_holidays()

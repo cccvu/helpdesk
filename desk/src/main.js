@@ -1,3 +1,4 @@
+import "./userCache";
 import { createApp, h } from "vue";
 import {
   Badge,

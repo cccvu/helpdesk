@@ -275,6 +275,7 @@
 
 <script setup lang="ts">
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import { useOnboardingStep } from "@/composables/onboarding";
 import {
   resetSlaDataErrors,
   slaActiveScreen,
@@ -302,13 +303,12 @@ import SlaHolidays from "./SlaHolidays.vue";
 import SlaPriorityList from "./SlaPriorityList.vue";
 import SlaStatusList from "./SlaStatusList.vue";
 import { disableSettingModalOutsideClick } from "../settingsModal";
-import { useOnboarding } from "frappe-ui/frappe";
 import { __ } from "@/translation";
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import { SlaPolicyListResourceSymbol } from "@/types";
 import { HDServiceLevelAgreement } from "@/types/doctypes";
 
-const { updateOnboardingStep } = useOnboarding("helpdesk");
+const updateOnboardingStep = useOnboardingStep();
 
 const showConfirmDialog = ref({
   show: false,

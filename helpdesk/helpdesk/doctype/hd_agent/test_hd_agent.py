@@ -88,6 +88,40 @@ class TestHDAgent(FrappeTestCase):
             "Mary Ann Smith",
         )
 
+    def _reset_name(self):
+        # Start from a known name: other tests in this module commit.
+        frappe.db.set_value(
+            "User",
+            self.test_user,
+            {"first_name": "Test", "middle_name": "", "last_name": "User"},
+        )
+        frappe.db.set_value("HD Agent", self.test_user, "agent_name", "Test User")
+
+    def test_agent_name_change_clears_middle_name(self):
+        self._reset_name()
+        frappe.db.set_value("User", self.test_user, "middle_name", "Quincy")
+        client_set_value("HD Agent", self.test_user, "agent_name", "Jane Doe")
+        user = frappe.db.get_value(
+            "User", self.test_user, ["middle_name", "full_name"], as_dict=True
+        )
+        self.assertFalse(user.middle_name)
+        self.assertEqual(user.full_name, "Jane Doe")
+        self.assertEqual(
+            frappe.db.get_value("HD Agent", self.test_user, "agent_name"), "Jane Doe"
+        )
+
+    def test_stale_agent_form_cannot_save_over_a_user_rename(self):
+        self._reset_name()
+        stale = frappe.get_doc("HD Agent", self.test_user)
+        client_set_value(
+            "User", self.test_user, {"first_name": "Jane", "last_name": "Doe"}
+        )
+        with self.assertRaises(frappe.TimestampMismatchError):
+            stale.save()
+        self.assertEqual(
+            frappe.db.get_value("HD Agent", self.test_user, "agent_name"), "Jane Doe"
+        )
+
     # a new agent defaults to the Active-category status (looked up, not hardcoded)
     def test_new_agent_defaults_to_active_status(self):
         agent = make_agent("defaults_active@test.com", first_name="Defaults Active")

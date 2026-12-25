@@ -9,6 +9,21 @@ import {
   importFrappeUIPlugin,
 } from "./vite-helpers";
 
+const userCache = path.resolve(__dirname, "src/userCache.ts");
+
+// Every `idb-keyval` import, frappe-ui's included, goes through the per-user
+// gate; only the gate itself reaches the real package (via its dist path).
+const userScopedIdbKeyval = {
+  name: "user-scoped-idb-keyval",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (source !== "idb-keyval" || !importer) return null;
+    return path.resolve(importer.split("?")[0]) === userCache
+      ? null
+      : userCache;
+  },
+};
+
 export default defineConfig(async ({ mode }) => {
   const { useLocalFrappeUI, localFrappeUIAliases } = getLocalFrappeUIDevConfig({
     mode,
@@ -18,6 +33,7 @@ export default defineConfig(async ({ mode }) => {
   const frappeui = await importFrappeUIPlugin({ useLocalFrappeUI });
   const config = {
     plugins: [
+      userScopedIdbKeyval,
       frappeui({
         frappeProxy: true,
         lucideIcons: true,

@@ -76,7 +76,7 @@
 </template>
 
 <script setup>
-import { useAuthStore } from "@/stores/auth";
+import { useOnboardingStep } from "@/composables/onboarding";
 import {
   createResource,
   Dialog,
@@ -84,7 +84,6 @@ import {
   TextInput,
   toast,
 } from "frappe-ui";
-import { useOnboarding } from "frappe-ui/frappe";
 import { ref } from "vue";
 
 const props = defineProps({
@@ -100,8 +99,7 @@ const inviteQueue = ref([]);
 const currentInputIsValidEmail = ref(false);
 
 // Stores and utilities
-const { updateOnboardingStep } = useOnboarding("helpdesk");
-const { isManager } = useAuthStore();
+const updateOnboardingStep = useOnboardingStep();
 
 // Methods
 const testEmailRegex = (val) => {
@@ -179,9 +177,7 @@ const sentInvitesResource = createResource({
     searchInput.value = "";
     inviteQueue.value = [];
 
-    if (isManager) {
-      updateOnboardingStep("invite_agents");
-    }
+    updateOnboardingStep("invite_agents");
 
     toast.success("Invites sent successfully!");
 

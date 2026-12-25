@@ -67,6 +67,7 @@
                     {{ user?.doc?.full_name }}
                   </span>
                   <Button
+                    ref="editNameButtonRef"
                     class="!px-1 !h-5"
                     variant="ghost"
                     :label="__('Edit name')"
@@ -81,7 +82,7 @@
                     v-model="nameDraft"
                     :aria-label="__('Full name')"
                     @keydown.enter="saveName"
-                    @keydown.esc.stop="editName = false"
+                    @keydown.esc.stop="closeNameEditor"
                   />
                   <Button
                     variant="outline"
@@ -190,6 +191,7 @@ import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import { useAvailability } from "@/composables/useAvailability";
 import { useAgentStatusStore } from "@/stores/agentStatus";
 import ChangePasswordModal from "./components/ChangePasswordModal.vue";
+import { planNameSave } from "./profileName.js";
 
 const agentStatusStore = useAgentStatusStore();
 const showChangePasswordModal = ref(false);
@@ -208,6 +210,7 @@ const profileTooltipText = computed(() => {
 });
 
 const fullNameRef = useTemplateRef("fullNameRef");
+const editNameButtonRef = useTemplateRef("editNameButtonRef");
 const fullName = computed(() => user.doc?.full_name ?? "");
 // The name being typed stays out of user.doc until it is saved, so an
 // abandoned edit is never sent with the next photo change.
@@ -219,25 +222,31 @@ function editFullName() {
   nextTick(() => fullNameRef.value?.el?.focus());
 }
 
+// The editor replaces the Edit name button, so focus would otherwise fall to the page.
+function closeNameEditor() {
+  editName.value = false;
+  nextTick(() => editNameButtonRef.value?.rootRef?.focus());
+}
+
 function saveName() {
-  const name = nameDraft.value.trim().replace(/\s+/g, " ");
-  if (!user.doc || !name) return;
-  if (name === fullName.value) {
-    editName.value = false;
+  if (!user.doc) return;
+  const plan = planNameSave(nameDraft.value, fullName.value);
+  if (plan.action === "empty") {
+    toast.error(__("Name is required"));
     return;
   }
-  const [firstName, ...rest] = name.split(" ");
-  user.doc.first_name = firstName;
-  // The draft started from the full name, so it already holds any middle name.
-  user.doc.middle_name = "";
-  user.doc.last_name = rest.join(" ");
+  if (plan.action === "unchanged") {
+    closeNameEditor();
+    return;
+  }
+  Object.assign(user.doc, plan.fields);
   save();
 }
 
 function save() {
   user.save.submit(null, {
     onSuccess: () => {
-      editName.value = false;
+      if (editName.value) closeNameEditor();
       // The sidebar and other views read the name from the auth store.
       reloadUser();
       toast.success(__("Profile updated successfully."));
