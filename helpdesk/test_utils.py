@@ -1015,6 +1015,19 @@ def web_form_published(name: str, published: bool | int):
 
 
 @contextmanager
+def role_checks_as(user: str):
+    """Within the block, the session user is `user` and frappe.only_for checks
+    run as they do outside tests. Restores Administrator and in_test."""
+    frappe.set_user(user)
+    frappe.flags.in_test = False
+    try:
+        yield
+    finally:
+        frappe.flags.in_test = True
+        frappe.set_user("Administrator")
+
+
+@contextmanager
 def ticket_reader_role(role: str, users=(), rights=("read",), listed: bool = True):
     """Within the block, `role` exists (with desk access), each of `users`
     holds it, its level-0 row on HD Ticket (a Custom DocPerm) has `rights`,
