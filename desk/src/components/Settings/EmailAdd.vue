@@ -164,10 +164,10 @@
 <script setup lang="ts">
 import { Link } from "@/components";
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
+import { useOnboardingStep } from "@/composables/onboarding";
 import { capture } from "@/telemetry";
 import { EmailAccount, EmailService, EmailStep } from "@/types";
 import { call, createResource, toast } from "frappe-ui";
-import { useOnboarding } from "frappe-ui/frappe";
 import { computed, reactive, Ref, ref, watch } from "vue";
 import CircleAlert from "~icons/lucide/circle-alert";
 import {
@@ -223,7 +223,7 @@ type CustomEmailAccountState = {
 
 const emit = defineEmits<E>();
 
-const { updateOnboardingStep } = useOnboarding("helpdesk");
+const updateOnboardingStep = useOnboardingStep();
 
 const state = reactive<EmailAccountProviderAuthState>({
   service: "",
