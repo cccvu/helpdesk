@@ -159,10 +159,11 @@ def sanitize_html_fields(doc, method=None):
       has no known HTML sink.
 
     A value past a markup limit (length, nesting depth, elements opened,
-    attributes on a tag, or the web request's total) is refused before any
-    parse (MarkupLimitError); so is one whose sanitized output, parsed again,
-    would be. A top-level value unchanged from the stored document is left as
-    stored instead; child rows have no stored copy and always fail closed.
+    attributes on a tag, or the web request's totals), or that the HTML parser
+    fails on, is refused before any parse (MarkupLimitError); so is one whose
+    sanitized output, parsed again, would be. A top-level value unchanged from
+    the stored document is left as stored instead; child rows have no stored
+    copy and always fail closed.
 
     Two additions on top of sanitize_html, for markup it keeps but the desk
     turns back into live HTML: data-* values, mention text with markup and
@@ -209,7 +210,9 @@ def _sanitize_doc(doc, before=None):
         if (doc.doctype, fieldname) in CONTROLLER_SANITIZED_FIELDS:
             if _refused(value, label, unchanged, (DROP_MARKUP_DATA,)):
                 continue
-            cleaned = drop_markup_data(value, label)
+            cleaned = _kept_or(unchanged, drop_markup_data, value, label)
+            if cleaned is None:
+                continue
             # The controller's validate parses the result next, with its own tags.
             tags = CONTROLLER_SANITIZED_FIELDS[(doc.doctype, fieldname)]
             if _refused(cleaned, label, unchanged, (tags,), count=False):
@@ -231,19 +234,32 @@ def _sanitize_doc(doc, before=None):
             # Its strings are counted as they are checked.
             if _refused(value, label, unchanged, (), count=False):
                 continue
-            doc.set(fieldname, sanitize_json_html(value, label, unchanged))
+            cleaned = _kept_or(unchanged, sanitize_json_html, value, label, unchanged)
         else:
             if _refused(value, label, unchanged, (None,)):
                 continue
-            doc.set(
-                fieldname,
-                sanitize_markup(value, linkify=fieldtype == "Text Editor", label=label),
-            )
+            linkify = fieldtype == "Text Editor"
+            cleaned = _kept_or(unchanged, sanitize_markup, value, linkify, label)
+        if cleaned is not None:
+            doc.set(fieldname, cleaned)
+
+
+def _kept_or(unchanged, sanitize, *args):
+    """sanitize(*args), or None (left as stored) if the value is unchanged and
+    a check of what sanitizing makes of it refuses it."""
+    try:
+        return sanitize(*args)
+    except MarkupLimitError:
+        if not unchanged:
+            raise
+        frappe.clear_last_message()
+        return None
 
 
 class MarkupLimitError(frappe.ValidationError):
     """A value past a markup limit: too long, too deep, too many elements or
-    attributes on a tag, or past the web request's total."""
+    attributes on a tag, past the web request's totals, or that the HTML
+    parser fails on."""
 
 
 def check_markup(value, label=None, parses=(None,)):
@@ -303,7 +319,7 @@ def _length_refusal(value, label):
 
 def _request_refusal(label):
     return _(
-        "{0} can't be saved: this request would check more formatted text than one save allows ({1} characters or {2} elements, each field, row and pass counted). Shorten it or attach the content as a file."
+        "{0} can't be saved: this save would check more formatted text than one save allows ({1} characters or {2} elements in all). Shorten it or attach the content as a file."
     ).format(
         label or _("This value"),
         f"{MAX_REQUEST_MARKUP:,}",
@@ -319,7 +335,11 @@ def _shape_refusal(value, label, disallowed_tags=None):
 
 
 def _limit_refusal(shape, label):
-    depth, elements, attributes = shape
+    depth, elements, attributes, broken = shape
+    if broken:
+        return _(
+            "{0} has formatting the HTML parser fails on. Simplify its formatting or attach the content as a file."
+        ).format(label or _("This value"))
     if attributes > MAX_MARKUP_ATTRIBUTES:
         return _(
             "{0} has a tag with too many attributes to save (more than {1}). Simplify its formatting or attach the content as a file."
@@ -336,10 +356,11 @@ def _limit_refusal(shape, label):
 
 
 def _markup_shape(value, disallowed_tags, depth_limit, element_limit):
-    """(depth, elements, attributes): how deeply sanitize_html(value,
+    """(depth, elements, attributes, broken): how deeply sanitize_html(value,
     disallowed_tags=...) nests elements, as open elements while it parses or in
     the tree it builds, how many it opens (the fragment root not counted in
-    either), and the most attributes on one tag; with DROP_MARKUP_DATA,
+    either), the most attributes on one tag, and whether the parse broke
+    (_parse_shape); with DROP_MARKUP_DATA,
     drop_markup_data's first parses. The parse stops once past a limit
     (MAX_MARKUP_ATTRIBUTES for attributes), so it opens at most element_limit
     + 1 elements, at most depth_limit + 1 deep."""
@@ -360,9 +381,10 @@ def _markup_shape(value, disallowed_tags, depth_limit, element_limit):
 
 
 def _past(shape, depth_limit, element_limit):
-    depth, elements, attributes = shape
+    depth, elements, attributes, broken = shape
     return (
-        depth > depth_limit
+        broken
+        or depth > depth_limit
         or elements > element_limit
         or attributes > MAX_MARKUP_ATTRIBUTES
     )
@@ -390,21 +412,26 @@ def _html5_parser():
 
 
 def _parse_shape(parser, value, depth_limit, element_limit):
-    """(fragment, (depth, elements, attributes)); fragment is None if the
-    parse stopped past a limit."""
+    """(fragment, (depth, elements, attributes, broken)); fragment is None if
+    the parse stopped past a limit, or broke (html5lib's tree construction
+    raises on some misnested formatting, which sanitized HTML parsed again can
+    reach)."""
     # The fragment root is the first open element.
     parser.tree.limits = (depth_limit + 1, element_limit + 1)
+    broken = False
     try:
         fragment = parser.parseFragment(value)
     except _TooMuchMarkup:
         fragment = None
+    except (AssertionError, IndexError, KeyError, ValueError):
+        fragment, broken = None, True
     stack = parser.tree.openElements
     deepest = stack.deepest
     if fragment is not None:
         # A tree can nest deeper than the open elements ever did (a <form>
         # leaves them early), and a later parse of it written out opens them all.
         deepest = max(deepest, _tree_depth(fragment))
-    return fragment, (deepest - 1, stack.opened - 1, stack.attributes)
+    return fragment, (deepest - 1, stack.opened - 1, stack.attributes, broken)
 
 
 def _tree_depth(element):

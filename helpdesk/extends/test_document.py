@@ -896,7 +896,9 @@ def tag_soup(rng):
 def parse_shape(run):
     """(depth, elements): the most open elements any HTML5 parse (by html5lib
     or by bleach's copy of it) holds while run() runs, and the most elements
-    one parse opens (fragment root not counted in either)."""
+    one parse opens (fragment root not counted in either). The hook's own
+    measuring parses, parse_fragment's included, are not seen: they stop at
+    the limits."""
     deepest = opened = 0
 
     class Recording(list):
@@ -1319,6 +1321,26 @@ class TestMarkupLimits(FrappeTestCase):
         with self.assertRaisesRegex(MarkupLimitError, "too much formatting"):
             sanitize_html_fields(doc)
         self.assertLess(time.monotonic() - start, 10)
+
+    def test_a_value_the_parser_fails_on_is_refused(self) -> None:
+        # Written out by bleach, a <dd> lands inside a <table>; html5lib's
+        # tree construction raises on parsing that again.
+        value = "<strong><table><dd><strong id=1><dd>" + "<strong id=1>" * 3
+        sanitized = sanitize_html(value, always_sanitize=True)
+        with self.assertRaisesRegex(MarkupLimitError, "the HTML parser fails on"):
+            parse_fragment(sanitized)
+        with self.assertRaisesRegex(MarkupLimitError, "the HTML parser fails on"):
+            check_markup(sanitized)
+        doc = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+        with self.assertRaisesRegex(MarkupLimitError, "Description has formatting"):
+            sanitize_html_fields(doc)
+        # Unchanged from the stored document, it is kept as stored, silently.
+        doc = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+        stored = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+        messages = len(frappe.local.message_log)
+        _sanitize_doc(doc, before=stored)
+        self.assertEqual(doc.description, value)
+        self.assertEqual(len(frappe.local.message_log), messages)
 
     def test_a_json_value_is_counted_once(self) -> None:
         self.in_request()
