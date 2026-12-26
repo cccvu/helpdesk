@@ -22,5 +22,3 @@ export function initSocket() {
 
   return socket;
 }
-
-export const socket = initSocket();

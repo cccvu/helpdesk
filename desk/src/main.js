@@ -65,7 +65,8 @@ setConfig("fallbackErrorHandler", (error) => {
 const pinia = createPinia();
 const app = createApp(App);
 
-app.use(FrappeUI);
+// The app opens its own socket below; the plugin default would open a second, unused one.
+app.use(FrappeUI, { socketio: false });
 app.use(spritePlugin);
 app.use(pinia);
 app.use(router);
