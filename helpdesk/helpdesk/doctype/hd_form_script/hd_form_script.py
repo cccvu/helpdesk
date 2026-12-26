@@ -11,7 +11,7 @@ from helpdesk.api.settings.field_dependency import (
     handle_form_customization,
     rebuild_field_dependency_script,
 )
-from helpdesk.utils import capture_event
+from helpdesk.utils import capture_event, is_agent
 
 
 class HDFormScript(Document):
@@ -79,7 +79,10 @@ def get_form_script(
     is_customer_portal=False,
     apply_on_new_page=False,
 ):
-    """Returns the form script for the given doctype"""
+    """Returns the form script for the given doctype. Non-agents get only
+    customer portal scripts, whatever they ask for."""
+    if not is_agent():
+        is_customer_portal = True
     FormScript = frappe.qb.DocType("HD Form Script")
     query = (
         frappe.qb.from_(FormScript)

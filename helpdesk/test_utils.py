@@ -160,6 +160,25 @@ def make_priority(name: str):
     )
 
 
+def make_form_script(
+    name: str, script: str, customer_portal: bool = False, new_page: bool = False
+):
+    """Insert an enabled HD Ticket form script named `name`, for the customer
+    portal or for agents, on the new-ticket page or the ticket page."""
+    doc = frappe.get_doc(
+        {
+            "doctype": "HD Form Script",
+            "dt": "HD Ticket",
+            "script": script,
+            "enabled": 1,
+            "apply_to_customer_portal": int(customer_portal),
+            "apply_on_new_page": int(new_page),
+        }
+    )
+    doc.name = name
+    return doc.insert(ignore_permissions=True)
+
+
 def make_ticket(
     subject: str = "Test Ticket",
     description: str = "This is a test ticket.",
