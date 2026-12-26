@@ -125,12 +125,13 @@ class HDAgent(Document):
 def has_permission(doc: Document, ptype: str, user: str) -> bool:
     """Per-record access for HD Agent.
 
-    An agent may only create or modify their own record — the Agent role grants
-    blanket create and write on the doctype, which is what let one agent edit
-    another's, or make any user an agent. Reads stay open so presence dots and
-    assignment pickers can still list every agent, and managers are unrestricted.
+    An agent may only create, modify or share their own record — the Agent role
+    grants blanket create, write and share on the doctype, which is what let one
+    agent edit another's, or make any user an agent. Reads stay open so presence
+    dots and assignment pickers can still list every agent, and managers are
+    unrestricted.
     """
-    if ptype not in ("create", "write", "delete"):
+    if ptype not in ("create", "write", "delete", "share"):
         return True
 
     return is_agent_manager(user) or doc.user == user

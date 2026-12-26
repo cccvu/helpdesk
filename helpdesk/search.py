@@ -376,24 +376,30 @@ def search(query, qtype: Literal["and", "or"] = "and") -> list[dict[str, list[di
     return out
 
 
-@frappe.whitelist()
-@filelock("helpdesk_search_indexing", timeout=1)
+@frappe.whitelist(methods=["POST"])
 def build_index():
+    frappe.only_for("System Manager")
+    _build_index()
+
+
+@filelock("helpdesk_search_indexing", timeout=1)
+def _build_index():
     frappe.cache().set_value("helpdesk_search_indexing_in_progress", True)
-    search = HelpdeskSearch()
-    search.build_index()
-    frappe.cache().set_value("helpdesk_search_indexing_in_progress", False)
+    try:
+        HelpdeskSearch().build_index()
+    finally:
+        frappe.cache().set_value("helpdesk_search_indexing_in_progress", False)
 
 
 def build_index_in_background():
     if not frappe.cache().get_value("helpdesk_search_indexing_in_progress"):
-        frappe.enqueue(build_index, queue="long")
+        frappe.enqueue(_build_index, queue="long")
 
 
 def build_index_if_not_exists():
     search = HelpdeskSearch()
     if not search.index_exists():
-        build_index()
+        _build_index()
 
 
 @filelock("helpdesk_corpus_download", timeout=1, is_global=True)
