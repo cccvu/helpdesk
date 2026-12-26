@@ -1,7 +1,14 @@
+import posixpath
 from html import unescape
+from urllib.parse import unquote, urlsplit
 
 import frappe
+from bs4 import BeautifulSoup
 from frappe.email.email_body import EMBED_PATTERN
+
+# Elements, and their attributes, a browser loads media from when it shows HTML
+MEDIA_TAGS = ("img", "video", "source")
+MEDIA_URL_ATTRIBUTES = ("src", "srcset", "poster")
 
 
 def can_read_file_url(file_url: str, user: str | None = None) -> bool:
@@ -53,3 +60,67 @@ def disarm_embeds(html: str, keep: set[str] | frozenset[str] = frozenset()) -> s
     # one join: inserting at each cut would copy the string once per match
     bounds = [0, *cuts, len(html)]
     return "\u200b".join(html[a:b] for a, b in zip(bounds, bounds[1:]))
+
+
+def remove_private_media(html: str) -> tuple[str, bool]:
+    """`html` without its img, video and source elements whose src, srcset or
+    poster names a private file, and whether any was removed.
+
+    A private file shows only to those who may read it, and a reply's mail
+    embeds it for every recipient. Text that can't name one (no "private",
+    even after decoding) is returned as it is, unparsed; so is text in which
+    no such element is found.
+    """
+    if not html or "private" not in _unquote(unescape(html)).lower():
+        return html, False
+    soup = BeautifulSoup(html, "html.parser")
+    private = [
+        tag
+        for tag in soup.find_all(MEDIA_TAGS)
+        if any(
+            _is_private_file_url(url)
+            for attribute in MEDIA_URL_ATTRIBUTES
+            for url in _media_urls(tag.get(attribute), attribute)
+        )
+    ]
+    if not private:
+        return html, False
+    for tag in private:
+        # extract, not decompose: a removed video may hold a removed source
+        tag.extract()
+    return str(soup), True
+
+
+def _media_urls(value, attribute: str) -> list[str]:
+    if isinstance(value, list):
+        value = " ".join(value)
+    if not value:
+        return []
+    if attribute != "srcset":
+        return [value]
+    # each comma-separated candidate is a URL, then an optional size
+    return [part.split()[0] for part in value.split(",") if part.split()]
+
+
+def _is_private_file_url(url: str) -> bool:
+    """Whether `url`, on this or any site, can name a private file; errs
+    towards yes."""
+    # browsers drop these anywhere in a URL, and read a backslash as a slash
+    url = url.translate({9: None, 10: None, 13: None}).strip().replace("\\", "/")
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        path = url
+    # the server resolves dot segments and repeated slashes after decoding
+    path = posixpath.normpath("/" + _unquote(path).lower()) + "/"
+    return "/private/files/" in path or "/private/files/" in _unquote(url).lower()
+
+
+def _unquote(text: str, rounds: int = 3) -> str:
+    """`text` percent-decoded until it stops changing, at most `rounds` times."""
+    for _attempt in range(rounds):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text

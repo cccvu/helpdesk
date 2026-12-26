@@ -6,6 +6,7 @@ from frappe import _
 from frappe.utils import strip_html
 
 from helpdesk.api.tags import update_tags
+from helpdesk.file_access import remove_private_media
 from helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply import (
     ACTIONS,
     action_key,
@@ -54,7 +55,10 @@ def get_rendered_saved_reply(ticket_id: str, saved_reply_id: str | None = None):
     ticket.check_permission("read")
     return {
         "title": saved_reply.title,
-        "message": render_saved_reply(saved_reply.message, ticket),
+        # replies saved before HDSavedReply refused private media may hold some
+        "message": remove_private_media(
+            render_saved_reply(saved_reply.message, ticket)
+        )[0],
         # Stale actions are dropped here so agents never stage one that
         # would fail after the email is already sent
         "actions": [

@@ -11,6 +11,7 @@ from frappe.email.email_body import EMBED_PATTERN
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.file_access import can_read_file_url, disarm_embeds
+from helpdesk.overrides.file import HelpdeskFile
 from helpdesk.test_utils import make_agent, make_private_file, make_ticket
 
 OWNER = "file-owner@example.com"
@@ -47,12 +48,17 @@ class TestFileAccess(FrappeTestCase):
         self.assertEqual(second.file_url, first.file_url)
         self.assertTrue(can_read_file_url(second.file_url, user=OTHER))
 
-        # and the second uploader can still use it in an Attach field
+        # and the second uploader can still use it in an Attach field, which
+        # attaches their own File, never the first uploader's
         ticket = make_ticket()
         frappe.set_user(OTHER)
         ticket.reload()
         ticket.attachment = second.file_url
         ticket.save()
+        self.assertEqual(
+            frappe.db.get_value("File", second.name, "attached_to_name"), ticket.name
+        )
+        self.assertFalse(frappe.db.get_value("File", first.name, "attached_to_name"))
 
     def test_file_url_and_owner_cannot_change(self):
         victim = make_private_file(OWNER)
@@ -68,6 +74,29 @@ class TestFileAccess(FrappeTestCase):
                 with self.assertRaises(frappe.PermissionError):
                     doc.save()
         self.assertEqual(frappe.db.get_value("File", mine.name, "owner"), OTHER)
+
+    def test_fixed_fields_refused_under_ignore_permissions(self):
+        mine = make_private_file(OTHER)
+        frappe.set_user(OTHER)
+        doc = frappe.get_doc("File", mine.name)
+        doc.owner = OWNER
+        doc.flags.ignore_permissions = True
+        with self.assertRaises(frappe.PermissionError):
+            doc.save()
+        self.assertEqual(frappe.db.get_value("File", mine.name, "owner"), OTHER)
+
+    def test_administrator_can_change_fixed_fields(self):
+        # called directly: Frappe itself refuses an owner change on save
+        mine = make_private_file(OTHER)
+        doc = frappe.get_doc("File", mine.name)
+        doc.load_doc_before_save()
+        doc.owner = OWNER
+        doc.file_url = "/private/files/another-name.txt"
+        frappe.set_user("Administrator")
+        doc.validate_fixed_fields()
+        frappe.set_user(OTHER)
+        with self.assertRaises(frappe.PermissionError):
+            doc.validate_fixed_fields()
 
     def test_reattachment_needs_write_on_the_file_and_the_new_document(self):
         """Frappe's own checks since v15.128 (File.validate_attachment_change
@@ -127,13 +156,28 @@ class TestFileAccess(FrappeTestCase):
             (1, victim.file_url),
         )
 
+    def test_privacy_sent_as_text_is_no_change(self):
+        """A form can send is_private as "1" for a stored 1."""
+        content = frappe.generate_hash().encode()
+        make_private_file(OWNER, content=content)
+        twin = make_private_file(OTHER, content=content)
+        frappe.set_user(OTHER)
+        doc = frappe.get_doc("File", twin.name)
+        doc.is_private = "1"
+        doc.save()
+        self.assertEqual(
+            frappe.db.get_value("File", twin.name, ["is_private", "file_url"]),
+            (1, twin.file_url),
+        )
+
     def test_privacy_change_on_an_unshared_own_file(self):
         mine = make_private_file(OWNER)
         frappe.set_user(OWNER)
         doc = frappe.get_doc("File", mine.name)
         doc.is_private = 0
         doc.save()
-        # the class's rollback moves the file back to private
+        # the class's database rollback runs File.on_rollback, a
+        # frappe.db.after_rollback callback, which moves the file back
         self.assertTrue(doc.file_url.startswith("/files/"))
 
     def test_optimize_file_works_on_the_stored_record(self):
@@ -299,6 +343,30 @@ class TestFileAccess(FrappeTestCase):
             frappe.db.get_value("File", mine.name, "attached_to_name"), ticket.name
         )
 
+    def test_attach_field_check_skips_administrator(self):
+        ticket = make_ticket()
+        victim = make_private_file(OWNER)
+        ticket.reload()
+        ticket.attachment = victim.file_url
+        with patch(
+            "helpdesk.extends.attach_field.can_read_file_url", return_value=False
+        ) as check:
+            ticket.save()
+        check.assert_not_called()
+
+    def test_attach_field_check_skips_an_unchanged_value(self):
+        ticket = make_ticket()
+        victim = make_private_file(OWNER)
+        frappe.db.set_value("HD Ticket", ticket.name, "attachment", victim.file_url)
+        frappe.set_user(OTHER)
+        ticket.reload()
+        ticket.subject = "Renamed"
+        with patch(
+            "helpdesk.extends.attach_field.can_read_file_url", return_value=False
+        ) as check:
+            ticket.save()
+        check.assert_not_called()
+
     def test_case_variant_upload_gets_its_own_url(self):
         """The database matches file_url case-insensitively, so a new file
         whose URL differs from another's only in case would share its rows."""
@@ -324,6 +392,33 @@ class TestFileAccess(FrappeTestCase):
         )
         with self.assertRaises(frappe.ValidationError):
             file.insert(ignore_permissions=True)
+
+    def test_empty_upload_refused(self):
+        frappe.set_user(OTHER)
+        for content in (b"", ""):
+            with self.subTest(content=content):
+                file = frappe.get_doc(
+                    {
+                        "doctype": "File",
+                        "file_name": "empty.txt",
+                        "content": content,
+                        "is_private": 1,
+                    }
+                )
+                with self.assertRaises(frappe.MandatoryError) as ctx:
+                    file.insert()
+                self.assertIn("This file is empty", str(ctx.exception))
+
+        file = frappe.get_doc({"doctype": "File", "is_private": 1})
+        with self.assertRaises(frappe.MandatoryError) as ctx:
+            file.insert()
+        self.assertIn("must be set for File", str(ctx.exception))
+
+    def test_upload_refused_when_no_free_name_is_found(self):
+        with patch.object(HelpdeskFile, "_url_taken", return_value=True):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                make_private_file(OWNER)
+        self.assertIn("Could not find a free name for this file", str(ctx.exception))
 
     def test_file_name_fixed_on_a_file_without_url(self):
         """Such a File is read from disk by its file_name."""
@@ -396,12 +491,16 @@ class TestFileAccess(FrappeTestCase):
 
     def test_disarm_embeds_is_linear(self):
         chunk = '<p embed="/private/files/x.png">a</p>'
-        html = chunk * (2**20 // len(chunk))  # about 1 MiB, 28,000 embeds
-        started = time.monotonic()
-        disarmed = disarm_embeds(html)
-        # copying the string once per match took about 30 s
-        self.assertLess(time.monotonic() - started, 2)
-        self.assertIsNone(EMBED_PATTERN.search(disarmed))
+        for html in (
+            chunk * (2**20 // len(chunk)),  # about 1 MiB, 28,000 embeds
+            'embed="a"' * (2**20 // 9),  # about 1 MiB, 116,000 embeds
+        ):
+            with self.subTest(html=html[:20]):
+                started = time.monotonic()
+                disarmed = disarm_embeds(html)
+                # copying the string once per match took 30 to 40 s on these
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertIsNone(EMBED_PATTERN.search(disarmed))
 
     def test_privacy_toggle_cannot_make_a_case_variant_url(self):
         """Frappe's toggle only checks that the exact path is free on disk."""
@@ -500,5 +599,5 @@ class TestMailSites(unittest.TestCase):
             find_sendmail_sites(),
             SENDMAIL_SITES,
             "A mail path was added or moved: route the new mail path through "
-            "disarm_embeds (G8), then update SENDMAIL_SITES.",
+            "disarm_embeds, then update SENDMAIL_SITES.",
         )
