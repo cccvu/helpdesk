@@ -202,6 +202,21 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
         with self.assertNoWrites():
             self.run_patch()
 
+    def test_a_formula_class_alone_is_found(self) -> None:
+        # Its only needle is the class name: the patch must look for every one.
+        formula = '<p><span class="ql-formula">x</span></p>'
+        self.assertEqual(
+            [needle for needle in patch.NEEDLES if needle in formula], ["ql-formula"]
+        )
+        frappe.db.set_value(
+            "HD Ticket", self.ticket.name, "description", formula, update_modified=False
+        )
+        self.run_patch()
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket.name, "description"),
+            "<p><span>x</span></p>",
+        )
+
     def test_quotes_the_earlier_sanitizer_rewrote_are_put_back(self) -> None:
         mangled = json.dumps(
             [

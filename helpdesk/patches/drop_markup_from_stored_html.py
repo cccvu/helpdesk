@@ -7,6 +7,7 @@ from helpdesk.extends.document import (
     CONTROLLER_SANITIZED_FIELDS,
     JSON_HTML_FIELDS,
     MARKUP,
+    QUILL_EMBED_CLASSES,
     drop_markup_data,
     iter_elements,
     parse_fragment,
@@ -19,7 +20,7 @@ BATCH_SIZE = 500
 # What a value drop_markup_data changes must contain: a data-* attribute, the
 # mention class or a Quill embed class (QUILL_EMBED_CLASSES), or a character
 # reference that could spell one.
-NEEDLES = ("data-", "mention", "ql-video", "ql-formula", "&#")
+NEEDLES = ("data-", "mention", *sorted(QUILL_EMBED_CLASSES), "&#")
 
 
 def execute():
