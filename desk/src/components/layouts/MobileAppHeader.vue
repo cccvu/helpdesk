@@ -16,7 +16,11 @@
     </div>
     <header id="app-header" class="w-full"></header>
   </div>
-  <CallUI v-if="callingWasEnabled" class="me-3 mt-2" :userEmail="user" />
+  <CallUI
+    v-if="telephonyStore.callingWasEnabled"
+    class="me-3 mt-2"
+    :userEmail="user"
+  />
 </template>
 
 <script setup>
@@ -26,27 +30,13 @@ import {
 } from "@/composables/mobile";
 import { useAuthStore } from "@/stores/auth";
 import { useTelephonyStore } from "@/stores/telephony";
-import { defineAsyncComponent, onMounted, ref, watch } from "vue";
+import { defineAsyncComponent } from "vue";
 
+// The call UI pulls in the telephony SDKs, so it loads only once calling has
+// been enabled.
 const CallUI = defineAsyncComponent(() => import("../telephony/CallUI.vue"));
 
 const { user } = useAuthStore();
 
 const telephonyStore = useTelephonyStore();
-
-// The call UI pulls in the telephony SDKs, so it loads only once calling is
-// enabled, and stays mounted if a refetch turns it off, so a call in
-// progress isn't cut off.
-const callingWasEnabled = ref(false);
-watch(
-  () => telephonyStore.isCallingEnabled,
-  (enabled) => {
-    if (enabled) callingWasEnabled.value = true;
-  },
-  { immediate: true }
-);
-
-onMounted(() => {
-  telephonyStore.fetchCallIntegrationStatus();
-});
 </script>
