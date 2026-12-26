@@ -60,6 +60,13 @@ describe("isChunkLoadError", () => {
     assert.equal(isChunkLoadError(err), true);
   });
 
+  test("a bare message string", () => {
+    assert.equal(
+      isChunkLoadError("Failed to fetch dynamically imported module: /a.js"),
+      true
+    );
+  });
+
   test("other errors are not chunk errors", () => {
     for (const err of [
       new TypeError("Cannot read properties of undefined (reading 'name')"),
@@ -116,6 +123,14 @@ describe("reloadOnce", () => {
     const reload = counter();
     assert.equal(reloadOnce(storage, 1_000_000, reload), true);
     assert.equal(reload.calls, 1);
+  });
+
+  test("a timestamp in the future (the clock went back) does not block", () => {
+    const storage = fakeStorage({ [RELOAD_KEY]: "2000000" });
+    const reload = counter();
+    assert.equal(reloadOnce(storage, 1_990_000, reload), true);
+    assert.equal(reload.calls, 1);
+    assert.equal(storage.map.get(RELOAD_KEY), "1990000");
   });
 
   test("does not reload without storage", () => {

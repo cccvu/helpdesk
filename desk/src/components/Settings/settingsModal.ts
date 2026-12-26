@@ -21,7 +21,7 @@ import {
   SlidersIcon,
 } from "@/components/icons";
 import { __ } from "@/translation";
-import { Avatar, LoadingIndicator } from "frappe-ui";
+import { Avatar, Button, LoadingIndicator } from "frappe-ui";
 import { useAuthStore } from "@/stores/auth";
 import SettingsGear from "~icons/lucide/settings";
 import ZapIcon from "~icons/lucide/zap";
@@ -35,8 +35,33 @@ const PageLoading = {
     ]),
 };
 
+// Without an error component a failed load keeps showing the spinner.
+const PageLoadFailed = {
+  render: () =>
+    h(
+      "div",
+      { class: "flex h-full flex-col items-center justify-center gap-3" },
+      [
+        h(
+          "p",
+          { class: "text-base text-ink-gray-6" },
+          __("This page couldn't load.")
+        ),
+        h(Button, {
+          label: __("Reload"),
+          onClick: () => window.location.reload(),
+        }),
+      ]
+    ),
+};
+
 const lazy = (loader: AsyncComponentLoader) =>
-  defineAsyncComponent({ loader, loadingComponent: PageLoading, delay: 200 });
+  defineAsyncComponent({
+    loader,
+    loadingComponent: PageLoading,
+    errorComponent: PageLoadFailed,
+    delay: 200,
+  });
 
 const Agents = lazy(() => import("./Agents.vue"));
 const EmailConfig = lazy(() => import("./EmailConfig.vue"));

@@ -84,6 +84,8 @@ for (const c in globalComponents) {
 app.config.globalProperties.$dialog = createDialog;
 
 function reloadForStaleChunk() {
+  // Offline, the reload would only reach the browser's error page.
+  if (navigator.onLine === false) return false;
   let storage = null;
   try {
     storage = window.sessionStorage;
