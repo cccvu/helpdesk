@@ -141,7 +141,8 @@ const props = defineProps({
 
 const emit = defineEmits(["submit", "discard"]);
 
-const newComment = userStorage("commentBoxContent" + props.ticketId, null);
+const draftKey = "commentBoxContent" + props.ticketId;
+const newComment = userStorage(draftKey, null);
 
 // Mentions as a reactive getter so the `@` list stays in sync as agents load.
 const extensions = buildEditorExtensions({
@@ -168,7 +169,8 @@ function removeAttachment(attachment) {
   removeAttachmentFromServer(attachment.name);
 }
 
-async function submitComment() {
+// True once the server saved the comment; false if nothing was sent or it was refused.
+async function submitComment(): Promise<boolean> {
   if (submitting.value || isContentEmpty(newComment.value)) {
     return false;
   }
@@ -191,7 +193,7 @@ async function submitComment() {
       attachments.value = [];
       newComment.value = null;
       // Unmounted before the reply, the storage watcher is gone: drop the sent draft too.
-      localStorage.removeItem(userKey("commentBoxContent" + props.ticketId));
+      localStorage.removeItem(userKey(draftKey));
     },
     onError: (error) => {
       submitting.value = false;
@@ -202,7 +204,13 @@ async function submitComment() {
     },
   });
 
-  comment.submit();
+  try {
+    await comment.submit();
+    return true;
+  } catch {
+    // onError has shown the refusal; submit() rethrows it.
+    return false;
+  }
 }
 
 const editorRef = ref(null);
@@ -229,7 +237,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cleanup();
   if (isContentEmpty(newComment.value)) {
-    localStorage.removeItem(userKey("commentBoxContent" + props.ticketId));
+    localStorage.removeItem(userKey(draftKey));
   }
 });
 
