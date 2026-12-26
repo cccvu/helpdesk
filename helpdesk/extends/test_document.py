@@ -14,8 +14,10 @@ from werkzeug.wrappers import Request
 
 from helpdesk.extends import document
 from helpdesk.extends.document import (
+    CLASS_SEPARATOR,
     DROP_MARKUP_DATA,
     MAX_MARKUP_DEPTH,
+    QUILL_EMBED_CLASSES,
     MarkupLimitError,
     _markup_depth,
     _sanitize_doc,
@@ -384,12 +386,15 @@ QUILL_MENTION = (
 
 def assert_no_live_mention_markup(test, html):
     """Re-parse html as a browser does (HTML5, foreign content, references
-    decoded): no data-* value anywhere, and no mention's text, holds markup."""
+    decoded): no data-* value anywhere, and no mention's text, holds markup,
+    and no element keeps a Quill embed class (class names split as Quill does)."""
     for element in iter_elements(parse_fragment(html)):
         for name, value in element.attrib.items():
             if name.rsplit("}", 1)[-1].startswith("data-"):
                 test.assertNotRegex(value, "[<>]", html)
-        if "mention" in (element.get("class") or "").split():
+        classes = set(CLASS_SEPARATOR.split(element.get("class") or ""))
+        test.assertFalse(classes & QUILL_EMBED_CLASSES, html)
+        if "mention" in classes:
             test.assertNotRegex(_text(element), "[<>]", html)
 
 

@@ -477,7 +477,7 @@ def iter_elements(fragment):
 
 def _text(element):
     """Every text node under element, as textContent has them (order aside),
-    without recursion."""
+    without recursion. Used only by tests, as the oracle for _text_has_markup."""
     parts = [element.text or ""]
     stack = list(element)
     while stack:
