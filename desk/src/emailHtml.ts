@@ -19,7 +19,8 @@ pagePurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
-// Plain formatting only, for HTML shown in the page itself.
+// Plain formatting only, for HTML shown in the page itself; the portal
+// message profile below extends it.
 const PLAIN_TAGS = [
   "p",
   "br",
@@ -213,8 +214,8 @@ export function sanitizePageHtml(html: string): string {
  * styles, classes, ids or data attributes.
  */
 export function sanitizePortalMessage(html: string): string {
-  if (!html || !pagePurify.isSupported) return "";
-  return pagePurify.sanitize(html, {
+  if (!html || !purify.isSupported) return "";
+  return purify.sanitize(html, {
     ALLOWED_TAGS: PORTAL_MESSAGE_TAGS,
     ALLOWED_ATTR: [
       "href",
