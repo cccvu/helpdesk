@@ -4,6 +4,7 @@ from unittest import mock
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.extends import document
 from helpdesk.patches import drop_markup_from_stored_html as patch
 from helpdesk.test_utils import make_mention_html, make_ticket
 
@@ -246,6 +247,18 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
         self.run_patch()
         self.assertEqual(
             frappe.db.get_value("Workspace", self.workspace.name, "content"), deep
+        )
+
+    def test_a_value_past_a_markup_limit_is_left_and_named(self) -> None:
+        with mock.patch.object(
+            document, "MAX_MARKUP_LENGTH", len(PLANTED) - 1
+        ), mock.patch("builtins.print") as printed:
+            self.run_patch()
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket.name, "description"), PLANTED
+        )
+        printed.assert_any_call(
+            f"Left HD Ticket {self.ticket.name}: its description can't be cleaned"
         )
 
     def test_covers_the_text_editor_fields(self) -> None:

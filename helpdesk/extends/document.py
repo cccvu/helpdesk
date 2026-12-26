@@ -160,10 +160,10 @@ def sanitize_html_fields(doc, method=None):
 
     A value past a markup limit (length, nesting depth, elements opened,
     attributes on a tag, or the web request's totals), or that the HTML parser
-    fails on, is refused before any parse (MarkupLimitError); so is one whose
-    sanitized output, parsed again, would be. A top-level value unchanged from
-    the stored document is left as stored instead; child rows have no stored
-    copy and always fail closed.
+    fails on, is refused before sanitize_html parses it (MarkupLimitError); so
+    is one whose sanitized output, parsed again, would be. A top-level value
+    unchanged from the stored document is left as stored instead; child rows
+    have no stored copy and always fail closed.
 
     Two additions on top of sanitize_html, for markup it keeps but the desk
     turns back into live HTML: data-* values, mention text with markup and
@@ -246,13 +246,15 @@ def _sanitize_doc(doc, before=None):
 
 def _kept_or(unchanged, sanitize, *args):
     """sanitize(*args), or None (left as stored) if the value is unchanged and
-    a check of what sanitizing makes of it refuses it."""
+    a check of what sanitizing makes of it refuses it (its refusal message
+    dropped, and only it: under mute_messages frappe.throw logs none)."""
+    logged = len(frappe.local.message_log)
     try:
         return sanitize(*args)
     except MarkupLimitError:
         if not unchanged:
             raise
-        frappe.clear_last_message()
+        del frappe.local.message_log[logged:]
         return None
 
 
@@ -423,8 +425,12 @@ def _parse_shape(parser, value, depth_limit, element_limit):
         fragment = parser.parseFragment(value)
     except _TooMuchMarkup:
         fragment = None
-    except (AssertionError, IndexError, KeyError, ValueError):
+    except (AssertionError, IndexError, KeyError, ValueError) as error:
         fragment, broken = None, True
+        # The class only: the value is user content. A logger writes no document.
+        frappe.logger("helpdesk").warning(
+            "sanitize_html_fields: the HTML parser failed (%s)", type(error).__name__
+        )
     stack = parser.tree.openElements
     deepest = stack.deepest
     if fragment is not None:

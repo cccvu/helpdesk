@@ -8,6 +8,7 @@ from helpdesk.extends.document import (
     JSON_HTML_FIELDS,
     MARKUP,
     QUILL_EMBED_CLASSES,
+    check_markup,
     drop_markup_data,
     iter_elements,
     parse_fragment,
@@ -39,8 +40,8 @@ def execute():
     Unlike a save, this also cleans cancelled and submitted rows: a stored
     value runs wherever it is shown. The modified time is not touched, and a
     second run changes nothing. Rows are read in batches of BATCH_SIZE, and
-    only those whose value could need it. A value that can't be cleaned (JSON
-    nested too deeply) is named and left for a person.
+    only those whose value could need it. A value that can't be cleaned (past
+    a markup limit, or JSON nested too deeply) is named and left for a person.
     """
     fields = [(dt, f, clean_text_editor) for dt, f in text_editor_fields()]
     fields += [
@@ -95,6 +96,7 @@ def text_editor_fields():
 
 def clean_text_editor(value):
     """What a save would store, if it differs only because of drop_markup_data."""
+    check_markup(value)
     sanitized = sanitize_html(value, linkify=True, always_sanitize=True)
     cleaned = drop_markup_data(sanitized)
     return cleaned if cleaned != sanitized else None

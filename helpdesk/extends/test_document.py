@@ -1342,6 +1342,35 @@ class TestMarkupLimits(FrappeTestCase):
         self.assertEqual(doc.description, value)
         self.assertEqual(len(frappe.local.message_log), messages)
 
+    def test_a_kept_value_leaves_earlier_messages(self) -> None:
+        value = "<strong><table><dd><strong id=1><dd>" + "<strong id=1>" * 3
+        self.addCleanup(frappe.clear_messages)
+        muted = frappe.flags.mute_messages
+        self.addCleanup(setattr, frappe.flags, "mute_messages", muted)
+        frappe.flags.mute_messages = False
+        frappe.msgprint("earlier")
+        earlier = list(frappe.local.message_log)
+        self.assertTrue(earlier)
+        for muted in (False, True):
+            with self.subTest(muted=muted):
+                frappe.flags.mute_messages = muted
+                doc = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+                stored = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+                _sanitize_doc(doc, before=stored)
+                self.assertEqual(doc.description, value)
+                self.assertEqual(frappe.local.message_log, earlier)
+
+    def test_a_parser_failure_is_logged_by_class_only(self) -> None:
+        value = "<strong><table><dd><strong id=1><dd>" + "<strong id=1>" * 3
+        doc = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+        with mock.patch.object(frappe, "logger") as logger:
+            with self.assertRaisesRegex(MarkupLimitError, "the HTML parser fails on"):
+                sanitize_html_fields(doc)
+        logger.assert_called_with("helpdesk")
+        message, name = logger.return_value.warning.call_args.args
+        self.assertIn("sanitize_html_fields", message)
+        self.assertIn(name, {"AssertionError", "IndexError", "KeyError", "ValueError"})
+
     def test_a_json_value_is_counted_once(self) -> None:
         self.in_request()
         texts = ("<b>x</b>" * 100, "<i>y</i>")
