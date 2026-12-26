@@ -21,6 +21,10 @@ TEST_HOLIDAY_LIST_NAME = "Test Holiday List"
 
 
 def before_tests():
+    from helpdesk.overrides.document_update import refuse_identity_changes
+
+    # Every test runs with the update guard on, as requests and jobs do (hooks.py).
+    refuse_identity_changes()
     frappe.db.set_single_value("HD Settings", "skip_email_workflow", 0)  # nosemgrep
     frappe.db.set_single_value(
         "HD Settings", "enable_email_ticket_feedback", 0
@@ -1017,14 +1021,15 @@ def web_form_published(name: str, published: bool | int):
 @contextmanager
 def role_checks_as(user: str):
     """Within the block, the session user is `user` and frappe.only_for checks
-    run as they do outside tests. Restores Administrator and in_test."""
+    run as they do outside tests. Restores the previous user and in_test."""
+    previous_user, previous_in_test = frappe.session.user, frappe.flags.in_test
     frappe.set_user(user)
     frappe.flags.in_test = False
     try:
         yield
     finally:
-        frappe.flags.in_test = True
-        frappe.set_user("Administrator")
+        frappe.flags.in_test = previous_in_test
+        frappe.set_user(previous_user)
 
 
 @contextmanager

@@ -90,7 +90,7 @@ class TestBuildIndex(FrappeTestCase):
     def setUp(self) -> None:
         frappe.set_user("Administrator")
         frappe.cache().set_value(IN_PROGRESS, False)
-        # Redis is mocked: the test site's Redis may have no search module.
+        # The index build is mocked: the test site's Redis may have no search module.
         patcher = mock.patch.object(HelpdeskSearch, "build_index")
         self.build = patcher.start()
         self.addCleanup(patcher.stop)
