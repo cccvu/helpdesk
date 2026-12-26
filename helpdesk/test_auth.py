@@ -86,7 +86,7 @@ class TestAuthenticate(FrappeTestCase):
         )
 
     def test_portal_user_cannot_pass_a_helpdesk_cmd_with_another_url(self):
-        """Frappe releases after v15 route an /api/ URL before `cmd`."""
+        """Frappe versions differ in which of the two they run."""
         self.assertRefused(
             self.portal_user,
             "frappe.client.get_list",

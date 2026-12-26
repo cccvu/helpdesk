@@ -121,9 +121,8 @@ def _url_method(path: str) -> str:
 
 
 def _is_own_app_call() -> bool:
-    """Whether every method the request names is defined in OWN_APPS. Frappe v15
-    runs `cmd` ahead of the URL and later versions route /api/ URLs first, so a
-    `cmd` and an /api/ URL must both pass."""
+    """Whether every method the request names is defined in OWN_APPS. Which of a
+    `cmd` and an /api/ URL runs depends on the Frappe version, so both must pass."""
     url = getattr(getattr(frappe.local, "request", None), "path", "") or ""
     methods = [frappe.form_dict.cmd] if frappe.form_dict.cmd else []
     if url.startswith("/api/"):
