@@ -68,6 +68,8 @@ WILDCARD_PATHS = [
     "/api/method/frappe.integrations.oauth2_logins.custom",
 ]
 
+OWN_APPS = ("helpdesk", "telephony")
+
 
 def authenticate():
     if not frappe.conf.get("block_endpoints"):
@@ -93,9 +95,9 @@ def authenticate():
     if not path.startswith("/api/"):
         return
 
-    if path.startswith("/helpdesk") or path.startswith("/api/method/helpdesk."):
+    if path.startswith("/helpdesk") or path.startswith("/telephony"):
         return
-    if path.startswith("/telephony") or path.startswith("/api/method/telephony."):
+    if _is_own_app_method(frappe.form_dict.cmd or _url_method(path)):
         return
 
     for p in WILDCARD_PATHS:
@@ -111,6 +113,28 @@ def authenticate():
     if path in ALLOWED_PATHS:
         return
     frappe.throw(f"Access not allowed for this URL: {path}", frappe.PermissionError)
+
+
+def _url_method(path: str) -> str:
+    """The method Frappe runs for an /api/method/ URL, as its v1 API reads it."""
+    if not path.startswith("/api/method/"):
+        return ""
+    return path[len("/api/method/") :].split("/")[0]
+
+
+def _is_own_app_method(cmd: str) -> bool:
+    """Whether `cmd` runs a function defined in one of OWN_APPS. Frappe runs
+    whatever a dotted path names, so a module's imports are reachable too."""
+    if not cmd or cmd.split(".", 1)[0] not in OWN_APPS:
+        return False
+    try:
+        cmd = frappe.override_whitelisted_method(cmd)
+        if cmd.split(".", 1)[0] not in frappe.get_installed_apps():
+            return False
+        module = frappe.get_attr(cmd).__module__ or ""
+        return module.split(".", 1)[0] in OWN_APPS
+    except Exception:
+        return False
 
 
 def is_server_script_path(path):
