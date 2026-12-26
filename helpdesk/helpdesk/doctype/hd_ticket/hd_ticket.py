@@ -491,6 +491,10 @@ class HDTicket(Document):
         if cint(self.via_customer_portal) != cint(old_doc.via_customer_portal):
             text = _("Only agents can change how a ticket was raised")
             frappe.throw(text, frappe.PermissionError)
+        for field in ("contact", "customer"):
+            if (self.get(field) or "") != (old_doc.get(field) or ""):
+                text = _("Only agents can change a ticket's contact or customer")
+                frappe.throw(text, frappe.PermissionError)
 
     def handle_ticket_activity_update(self):
         """
@@ -1536,7 +1540,7 @@ def keep_ticket_number_taken(number: int):
 
 # Check if `user` has access to this specific ticket (`doc`). This implements extra
 # permission checks which is not possible with standard permission system. This function
-# is being called from hooks. `doc` is the ticket to check against
+# is being called from hooks. Requester grants are judged on the stored ticket, not `doc`.
 def has_permission(doc, user=None, ptype=None):
     user = user or frappe.session.user
     # Only managers delete tickets, whatever the DocPerms (HD Settings copies them
@@ -1549,13 +1553,33 @@ def has_permission(doc, user=None, ptype=None):
     if is_ticket_reader(user):
         # Read only, whatever else the user's roles or own tickets would allow.
         return (ptype or "read") in READER_PTYPES and _agent_has_permission(doc, user)
-    if user in (doc.contact, doc.raised_by, doc.owner):
+    requester = _stored_requester(doc, ptype)
+    if user in (requester.contact, requester.raised_by, requester.owner):
         return True
-    if _is_customer_manager(doc.customer, user):
+    if _is_customer_manager(requester.customer, user):
         return True
     if not is_agent(user):
         return False
     return _agent_has_permission(doc, user)
+
+
+# The fields that grant a non-agent access to a ticket.
+REQUESTER_FIELDS = ("contact", "raised_by", "owner", "customer")
+
+
+def _stored_requester(doc, ptype: str | None) -> frappe._dict:
+    """The ticket's requester fields as stored, so a save can't change what is
+    checked. A ticket not stored yet is judged as given."""
+    name = doc if isinstance(doc, str) else doc.get("name")
+    if ptype != "create" and name:
+        stored = frappe.db.get_value(
+            "HD Ticket", name, list(REQUESTER_FIELDS), as_dict=True
+        )
+        if stored:
+            return stored
+    if isinstance(doc, str):
+        return frappe._dict()
+    return frappe._dict({f: doc.get(f) for f in REQUESTER_FIELDS})
 
 
 def _is_customer_manager(customer: str, user: str) -> bool:
