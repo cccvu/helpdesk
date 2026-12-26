@@ -1,3 +1,5 @@
+from unittest import mock
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -82,6 +84,28 @@ class TestAuthenticate(FrappeTestCase):
             "helpdesk.api.auth.get_user",
             cmd="helpdesk.api.tags.add_tag",
         )
+
+    def test_portal_user_cannot_pass_a_helpdesk_cmd_with_another_url(self):
+        """Frappe releases after v15 route an /api/ URL before `cmd`."""
+        self.assertRefused(
+            self.portal_user,
+            "frappe.client.get_list",
+            cmd="helpdesk.api.auth.get_user",
+        )
+
+    def test_portal_user_with_a_non_text_cmd_is_refused(self):
+        for cmd in (1, ["helpdesk.api.auth.get_user"], {"a": 1}):
+            with self.subTest(cmd=cmd):
+                self.assertRefused(
+                    self.portal_user, "helpdesk.api.auth.get_user", cmd=cmd
+                )
+
+    def test_portal_user_is_judged_on_the_overriding_function(self):
+        with mock.patch(
+            "frappe.override_whitelisted_method",
+            return_value="frappe.client.get_list",
+        ):
+            self.assertRefused(self.portal_user, "helpdesk.api.auth.get_user")
 
     def test_portal_user_cannot_call_an_unknown_helpdesk_path(self):
         for method in (

@@ -95,9 +95,7 @@ def authenticate():
     if not path.startswith("/api/"):
         return
 
-    if path.startswith("/helpdesk") or path.startswith("/telephony"):
-        return
-    if _is_own_app_method(frappe.form_dict.cmd or _url_method(path)):
+    if _is_own_app_call():
         return
 
     for p in WILDCARD_PATHS:
@@ -122,10 +120,21 @@ def _url_method(path: str) -> str:
     return path[len("/api/method/") :].split("/")[0]
 
 
-def _is_own_app_method(cmd: str) -> bool:
+def _is_own_app_call() -> bool:
+    """Whether every method the request names is defined in OWN_APPS. Frappe v15
+    runs `cmd` ahead of the URL and later versions route /api/ URLs first, so a
+    `cmd` and an /api/ URL must both pass."""
+    url = getattr(getattr(frappe.local, "request", None), "path", "") or ""
+    methods = [frappe.form_dict.cmd] if frappe.form_dict.cmd else []
+    if url.startswith("/api/"):
+        methods.append(_url_method(url))
+    return bool(methods) and all(_is_own_app_method(m) for m in methods)
+
+
+def _is_own_app_method(cmd) -> bool:
     """Whether `cmd` runs a function defined in one of OWN_APPS. Frappe runs
     whatever a dotted path names, so a module's imports are reachable too."""
-    if not cmd or cmd.split(".", 1)[0] not in OWN_APPS:
+    if not isinstance(cmd, str) or cmd.split(".", 1)[0] not in OWN_APPS:
         return False
     try:
         cmd = frappe.override_whitelisted_method(cmd)
