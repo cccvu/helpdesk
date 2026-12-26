@@ -3,7 +3,7 @@
     ref="editorRef"
     v-model="newComment"
     :extensions="extensions"
-    :editable="editable"
+    :editable="editable && !submitting"
     :placeholder="placeholder"
     :upload-function="(file:any)=>uploadFunction(file, doctype, ticketId)"
   >
@@ -183,6 +183,8 @@ async function submitComment() {
       emit("submit");
       attachments.value = [];
       newComment.value = null;
+      // Unmounted before the reply, the storage watcher is gone: drop the sent draft too.
+      localStorage.removeItem(userKey("commentBoxContent" + props.ticketId));
     },
     onError: (error) => {
       submitting.value = false;
