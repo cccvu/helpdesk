@@ -31,6 +31,7 @@ from helpdesk.helpdesk.doctype.hd_ticket.api import (
 )
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
     FEEDBACK_WEB_FORM,
+    HDTicket,
     close_tickets_after_n_days,
     has_permission,
     permission_query,
@@ -4014,7 +4015,6 @@ class TestTicketReaders(FrappeTestCase):
                 lambda: ticket.create_communication_via_contact(message="Reply"),
                 lambda: ticket.assign_agent(self.agent),
                 ticket.mark_seen,
-                ticket.get_last_communication,
             ):
                 with self.assertRaises(frappe.PermissionError):
                     call()
@@ -4030,6 +4030,12 @@ class TestTicketReaders(FrappeTestCase):
         self.assertFalse(
             frappe.get_doc("HD Ticket", self.ticket.name).get_assigned_agents()
         )
+
+    def test_last_communication_is_not_whitelisted(self):
+        # It returns the whole email, and Frappe runs a ticket's whitelisted
+        # methods for anyone who may read the ticket, requesters included.
+        with self.assertRaises(frappe.PermissionError):
+            frappe.is_whitelisted(HDTicket.get_last_communication)
 
     def test_reader_cannot_assign_unassign_or_comment_through_frappe(self):
         # (assign_to.close is the assignee's alone, in Frappe itself.)

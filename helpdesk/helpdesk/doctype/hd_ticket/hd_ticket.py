@@ -711,10 +711,9 @@ class HDTicket(Document):
 
         return bool(int(check))
 
-    @frappe.whitelist()
     def get_last_communication(self):
-        # Returns the whole email, with fields a ticket reader may not read.
-        refuse_ticket_readers()
+        # Not whitelisted: it returns the whole email, permlevel 2 timeline_links
+        # included, and Frappe runs a document's methods for anyone who may read it.
         filters = {
             "reference_doctype": "HD Ticket",
             "reference_name": ["=", str(self.name)],
