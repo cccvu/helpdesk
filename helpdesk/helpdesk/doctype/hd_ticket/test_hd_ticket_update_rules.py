@@ -368,7 +368,8 @@ class TestHDTicketUpdateRules(FrappeTestCase):
         refusals a save adds later."""
         _, ticket = self.requester_tickets()
         mine = {
-            "contact": self.portal_contact,
+            # A contact grant matches when the Contact's name is the user id.
+            "contact": PORTAL_USER,
             "raised_by": PORTAL_USER,
             "customer": MANAGED_CUSTOMER,
             "owner": PORTAL_USER,

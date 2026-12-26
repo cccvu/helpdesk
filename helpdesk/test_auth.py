@@ -116,5 +116,23 @@ class TestAuthenticate(FrappeTestCase):
             with self.subTest(method=method):
                 self.assertRefused(self.portal_user, method)
 
+    def test_portal_user_calls_only_telephonys_own_functions(self):
+        """The telephony app may be absent, so stand in for it."""
+        method = "telephony.api.stand_in"
+        installed = [*frappe.get_installed_apps(), "telephony"]
+        for module, allowed in (("telephony.api", True), ("frappe.share", False)):
+            with (
+                self.subTest(module=module),
+                mock.patch("frappe.get_installed_apps", return_value=installed),
+                mock.patch("frappe.override_whitelisted_method", lambda m: m),
+                mock.patch(
+                    "frappe.get_attr", return_value=mock.Mock(__module__=module)
+                ),
+            ):
+                if allowed:
+                    self.method_call(self.portal_user, method)
+                else:
+                    self.assertRefused(self.portal_user, method)
+
     def test_administrator_calls_a_function_bound_from_another_app(self):
         self.method_call("Administrator", "helpdesk.api.tags.add_tag")
