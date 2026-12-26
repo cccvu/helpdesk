@@ -4,6 +4,7 @@ from unittest import mock
 import frappe
 from frappe.handler import is_valid_http_method
 from frappe.tests.utils import FrappeTestCase
+from redis.exceptions import ResponseError
 
 from helpdesk.search import (
     HIGHLIGHT_TAGS,
@@ -132,6 +133,24 @@ class TestBuildIndex(FrappeTestCase):
         ):
             build_index_if_not_exists()
         self.build.assert_called_once()
+
+    def test_index_build_skips_when_redisearch_is_missing(self) -> None:
+        self.build.side_effect = ResponseError(
+            "unknown command 'FT.CREATE', with args beginning with: 'helpdesk_idx'"
+        )
+        with mock.patch.object(HelpdeskSearch, "index_exists", return_value=False):
+            build_index_if_not_exists()
+        self.build.assert_called_once()
+        self.assertFalse(frappe.cache().get_value(IN_PROGRESS))
+
+    def test_index_build_reraises_other_redis_errors(self) -> None:
+        self.build.side_effect = ResponseError("Index already exists")
+        with (
+            mock.patch.object(HelpdeskSearch, "index_exists", return_value=False),
+            self.assertRaises(ResponseError),
+        ):
+            build_index_if_not_exists()
+        self.assertFalse(frappe.cache().get_value(IN_PROGRESS))
 
     def test_background_build_enqueues_the_internal_builder(self) -> None:
         with mock.patch("frappe.enqueue") as enqueue:

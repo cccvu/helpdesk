@@ -398,8 +398,14 @@ def build_index_in_background():
 
 def build_index_if_not_exists():
     search = HelpdeskSearch()
-    if not search.index_exists():
+    if search.index_exists():
+        return
+    try:
         _build_index()
+    except ResponseError as e:
+        # Redis without the search module has no FT.* commands; nothing to build.
+        if "unknown command" not in str(e).lower():
+            raise
 
 
 @filelock("helpdesk_corpus_download", timeout=1, is_global=True)
