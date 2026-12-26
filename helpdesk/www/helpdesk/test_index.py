@@ -4,14 +4,14 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.change_log import get_source_url
 
-from helpdesk.test_utils import create_agent, create_user, make_agent_manager
-from helpdesk.www.helpdesk.index import (
+from helpdesk.sidebar_links import (
     SIDEBAR_LINKS_CACHE_PREFIX,
     SIDEBAR_LINKS_CONF_KEY,
     SIDEBAR_LINKS_ERROR_TITLE,
     get_sidebar_links,
-    get_site_boot,
 )
+from helpdesk.test_utils import create_agent, create_user, make_agent_manager
+from helpdesk.www.helpdesk.index import get_site_boot
 
 
 class TestSiteBoot(FrappeTestCase):
