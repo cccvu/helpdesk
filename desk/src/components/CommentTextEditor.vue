@@ -3,7 +3,7 @@
     ref="editorRef"
     v-model="newComment"
     :extensions="extensions"
-    :editable="editable"
+    :editable="editable && !submitting"
     :placeholder="placeholder"
     :upload-function="(file:any)=>uploadFunction(file, doctype, ticketId)"
   >
@@ -71,14 +71,8 @@
                 variant="solid"
                 :label="label"
                 :disabled="isDisabled"
-                :loading="loading"
-                @click="
-                  () => {
-                    loading = true;
-                    submitComment();
-                    newComment = '';
-                  }
-                "
+                :loading="loading || submitting"
+                @click="submitComment()"
               />
             </div>
           </div>
@@ -88,9 +82,21 @@
   </Editor>
 </template>
 <script setup lang="ts">
-import { FileUploader, LoadingIndicator, createResource } from "frappe-ui";
+import {
+  FileUploader,
+  LoadingIndicator,
+  createResource,
+  toast,
+} from "frappe-ui";
 import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 
 import { AttachmentList } from "@/components/";
 import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
@@ -135,7 +141,8 @@ const props = defineProps({
 
 const emit = defineEmits(["submit", "discard"]);
 
-const newComment = userStorage("commentBoxContent" + props.ticketId, null);
+const draftKey = "commentBoxContent" + props.ticketId;
+const newComment = userStorage(draftKey, null);
 
 // Mentions as a reactive getter so the `@` list stays in sync as agents load.
 const extensions = buildEditorExtensions({
@@ -151,19 +158,23 @@ const { onUserType, cleanup } = useTyping(props.ticketId);
 
 const attachments = ref([]);
 const isDisabled = computed(() => {
-  return isContentEmpty(newComment.value) || loading.value;
+  return isContentEmpty(newComment.value) || loading.value || submitting.value;
 });
 const loading = ref(false);
+// Not `loading`: the FileUploader slot above overwrites that on every render.
+const submitting = ref(false);
 
 function removeAttachment(attachment) {
   attachments.value = attachments.value.filter((a) => a !== attachment);
   removeAttachmentFromServer(attachment.name);
 }
 
-async function submitComment() {
-  if (isContentEmpty(newComment.value)) {
+// True once the server saved the comment; false if nothing was sent or it was refused.
+async function submitComment(): Promise<boolean> {
+  if (submitting.value || isContentEmpty(newComment.value)) {
     return false;
   }
+  submitting.value = true;
   const comment = createResource({
     url: "run_doc_method",
     makeParams: () => ({
@@ -176,18 +187,30 @@ async function submitComment() {
       },
     }),
     onSuccess: () => {
+      submitting.value = false;
       updateOnboardingStep("comment_on_ticket");
       emit("submit");
-      loading.value = false;
       attachments.value = [];
       newComment.value = null;
+      // Unmounted before the reply, the storage watcher is gone: drop the sent draft too.
+      localStorage.removeItem(userKey(draftKey));
     },
-    onError: () => {
-      loading.value = false;
+    onError: (error) => {
+      submitting.value = false;
+      // Keep the text so it can be fixed and sent again.
+      toast.error(error?.messages?.[0] || error?.message);
+      // The read-only lock dropped focus to the page: put it back once editable.
+      nextTick(() => editor.value?.commands.focus("end"));
     },
   });
 
-  comment.submit();
+  try {
+    await comment.submit();
+    return true;
+  } catch {
+    // onError has shown the refusal; submit() rethrows it.
+    return false;
+  }
 }
 
 const editorRef = ref(null);
@@ -214,7 +237,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cleanup();
   if (isContentEmpty(newComment.value)) {
-    localStorage.removeItem(userKey("commentBoxContent" + props.ticketId));
+    localStorage.removeItem(userKey(draftKey));
   }
 });
 

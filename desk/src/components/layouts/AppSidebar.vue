@@ -36,7 +36,8 @@
               :label="item.accessibleLabel || __(item.label)"
               :active="item.isActive"
               :class="item.spacedTop && 'mt-4'"
-              @click="item.onClick && item.onClick()"
+              @click="item.onClick && item.onClick($event)"
+              @auxclick="item.onAuxClick && item.onAuxClick($event)"
             >
               <template v-if="item.accessibleLabel" #default>
                 <span class="truncate text-sm">{{ item.label }}</span>
@@ -226,6 +227,31 @@ const navItems = computed(() => {
 // Site-configured links to Desk pages (helpdesk_sidebar_links). The server
 // sends only links the user may read; the route check stops any other target.
 const DESK_ROUTE = /^\/app\/[a-z0-9-]+$/;
+const DESK_LINK_DEFAULT_ICON = "link";
+const warnedDeskLinkIcons = new Set<string>();
+
+// Icon draws <use href="#name"> from the Lucide sprite, so a name the sprite
+// lacks would draw nothing.
+function deskLinkIcon(name: string) {
+  if (document.getElementById(name) instanceof SVGSymbolElement) return name;
+  if (!warnedDeskLinkIcons.has(name)) {
+    warnedDeskLinkIcons.add(name);
+    console.warn(
+      `helpdesk_sidebar_links: unknown icon "${name}", using "${DESK_LINK_DEFAULT_ICON}"`
+    );
+  }
+  return DESK_LINK_DEFAULT_ICON;
+}
+
+// The item is a button (SidebarItem has no href), so new-tab clicks are
+// handled here: Ctrl/Cmd/Shift-click and middle-click.
+function openDeskLink(route: string, event: MouseEvent) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1) {
+    window.open(route, "_blank", "noopener");
+  } else {
+    window.location.assign(route);
+  }
+}
 
 const deskLinkItems = computed(() =>
   (window.sidebar_links || [])
@@ -234,8 +260,10 @@ const deskLinkItems = computed(() =>
       label: link.label,
       // Visible label first, so speech input can still name it (WCAG 2.5.3).
       accessibleLabel: __("{0}, opens Desk", link.label),
-      icon: getIcon(link.icon),
-      onClick: () => window.location.assign(link.route),
+      icon: getIcon(deskLinkIcon(link.icon)),
+      onClick: (event: MouseEvent) => openDeskLink(link.route, event),
+      onAuxClick: (event: MouseEvent) =>
+        event.button === 1 && openDeskLink(link.route, event),
       opensDesk: true,
       key: `desk-link-${index}`,
     }))

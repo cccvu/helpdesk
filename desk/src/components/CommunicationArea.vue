@@ -147,10 +147,9 @@ function submitEmail() {
   }
 }
 
+// No update here: the editor's `submit` event, sent once the comment is saved, emits it.
 function submitComment() {
-  if (commentTextEditorRef.value.submitComment()) {
-    emit("update");
-  }
+  commentTextEditorRef.value?.submitComment();
 }
 
 function splitIfString(str: string | string[]) {
