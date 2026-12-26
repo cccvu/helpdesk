@@ -89,7 +89,14 @@ import {
   toast,
 } from "frappe-ui";
 import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 
 import { AttachmentList } from "@/components/";
 import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
@@ -190,6 +197,8 @@ async function submitComment() {
       submitting.value = false;
       // Keep the text so it can be fixed and sent again.
       toast.error(error?.messages?.[0] || error?.message);
+      // The read-only lock dropped focus to the page: put it back once editable.
+      nextTick(() => editor.value?.commands.focus("end"));
     },
   });
 
