@@ -17,9 +17,10 @@ from helpdesk.extends.document import (
     CLASS_SEPARATOR,
     DROP_MARKUP_DATA,
     MAX_MARKUP_DEPTH,
+    MAX_MARKUP_ELEMENTS,
     QUILL_EMBED_CLASSES,
     MarkupLimitError,
-    _markup_depth,
+    _markup_shape,
     _sanitize_doc,
     _text,
     check_markup_depth,
@@ -891,21 +892,32 @@ def tag_soup(rng):
     return "".join(parts)
 
 
-def deepest_parse(run):
-    """The most open elements (fragment root not counted) any HTML5 parse, by
-    html5lib or by bleach's copy of it, holds while run() runs."""
-    deepest = 0
+def parse_shape(run):
+    """(depth, elements): the most open elements any HTML5 parse (by html5lib
+    or by bleach's copy of it) holds while run() runs, and the most elements
+    one parse opens (fragment root not counted in either)."""
+    deepest = opened = 0
 
     class Recording(list):
+        count = 0
+
         def append(self, element):
-            nonlocal deepest
             super().append(element)
-            deepest = max(deepest, len(self) - 1)
+            self.record()
 
         def insert(self, index, element):
-            nonlocal deepest
             super().insert(index, element)
+            self.record()
+
+        def __setitem__(self, index, element):
+            super().__setitem__(index, element)
+            self.record()
+
+        def record(self):
+            nonlocal deepest, opened
+            self.count += 1
             deepest = max(deepest, len(self) - 1)
+            opened = max(opened, self.count - 1)
 
     def recording(reset):
         def wrapped(builder):
@@ -924,12 +936,16 @@ def deepest_parse(run):
         recording(bleach_treebuilders.TreeBuilder.reset),
     ):
         run()
-    return deepest
+    return deepest, opened
+
+
+def shape(value, parse=None):
+    """_markup_shape with no limit in reach."""
+    return _markup_shape(value, parse, 10**6, 10**7)
 
 
 def depth(value, parse=None):
-    """_markup_depth with no limit in reach."""
-    return _markup_depth(value, parse, limit=10**6)
+    return shape(value, parse)[0]
 
 
 class TestMarkupLimits(FrappeTestCase):
@@ -961,6 +977,43 @@ class TestMarkupLimits(FrappeTestCase):
         with self.assertRaisesRegex(MarkupLimitError, "nested too deeply"):
             check_markup_depth("<div>" * (MAX_MARKUP_DEPTH + 1))
         self.assertEqual(depth("<div>" * 1000), 1000)
+
+    def test_element_limit_boundary(self) -> None:
+        # Void elements count: each is opened, then closed at once.
+        check_markup_depth("<br>" * MAX_MARKUP_ELEMENTS)
+        with self.assertRaisesRegex(MarkupLimitError, "too much formatting"):
+            check_markup_depth("<br>" * (MAX_MARKUP_ELEMENTS + 1))
+        self.assertEqual(shape("<br>" * 30_000), (1, 30_000))
+
+    def assertRefusedBeforeSanitizing(self, value, message):
+        """A ticket description of value is refused within 2 s, unparsed."""
+        doc = frappe.get_doc({"doctype": "HD Ticket", "description": value})
+        with mock.patch.object(document, "sanitize_html") as bleach:
+            start = time.monotonic()
+            with self.assertRaisesRegex(MarkupLimitError, message):
+                sanitize_html_fields(doc)
+            elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 2)
+        self.assertEqual(bleach.call_count, 0)
+
+    def test_reopened_formatting_elements_count(self) -> None:
+        # Each paragraph's text reopens every formatting element the <div>
+        # closed, so a few tags open thousands of elements, none of them deep.
+        formatting = "".join(f"<b id={i}>" for i in range(510))
+        value = "<div>" + formatting + "</div>" + "<p>x</p>" * 50
+        self.assertEqual(shape(value), (511, 1 + 510 * 51 + 50))
+        limit = document.MAX_MARKUP_LENGTH
+        value = (value + "<p>x</p>" * limit)[:limit]
+        self.assertRefusedBeforeSanitizing(value, "too much formatting")
+
+    def test_sibling_elements_count(self) -> None:
+        limit = document.MAX_MARKUP_LENGTH
+        value = ("<div>" + "<p><br>" * limit)[:limit]
+        self.assertRefusedBeforeSanitizing(value, "too much formatting")
+        with mock.patch.object(document, "MAX_MARKUP_ELEMENTS", 9):
+            check_markup_depth("<div>" + "<p><br>" * 4)
+            with self.assertRaises(MarkupLimitError):
+                check_markup_depth("<div>" + "<p><br>" * 5)
 
     def test_depth_is_how_bleach_nests_not_a_tag_count(self) -> None:
         cases = {
@@ -1003,7 +1056,7 @@ class TestMarkupLimits(FrappeTestCase):
             check_markup_depth(value, disallowed_tags=COMMENT_TAGS)
         self.assertEqual(depth(value, "*"), 0)
 
-    def test_no_parse_nests_deeper_than_measured(self) -> None:
+    def test_no_parse_is_larger_than_measured(self) -> None:
         targeted = [
             "<div><xmp></div>",
             "<p><form>",
@@ -1022,34 +1075,36 @@ class TestMarkupLimits(FrappeTestCase):
         for value in corpus:
             with self.subTest(value=value):
                 for tags in (None, COMMENT_TAGS, "*"):
-                    measured = depth(value, tags)
-                    self.assertLessEqual(
-                        deepest_parse(
-                            lambda tags=tags: sanitize_html(
-                                value, always_sanitize=True, disallowed_tags=tags
-                            )
+                    self.assertNoLarger(
+                        lambda tags=tags: sanitize_html(
+                            value, always_sanitize=True, disallowed_tags=tags
                         ),
-                        measured,
+                        shape(value, tags),
                     )
-                # A field's whole sanitizing, drop_markup_data's parses included.
-                self.assertLessEqual(
-                    deepest_parse(lambda: sanitize_markup(value)), depth(value)
+                # Parsing sanitized output written out can reopen formatting
+                # elements bleach's parse had closed: a bounded factor more.
+                depth_, elements = shape(value)
+                self.assertNoLarger(
+                    lambda: sanitize_markup(value), (depth_, 3 * elements)
                 )
                 # A comment's: drop_markup_data's later passes parse their own
-                # output again, which can nest a level or two deeper.
+                # output again, which can also nest a level or two deeper.
+                depth_, elements = shape(value, DROP_MARKUP_DATA)
+                self.assertNoLarger(
+                    lambda: drop_markup_data(value), (depth_ + 2, 3 * elements)
+                )
                 dropped = drop_markup_data(value)
-                self.assertLessEqual(
-                    deepest_parse(lambda: drop_markup_data(value)),
-                    depth(value, DROP_MARKUP_DATA) + 2,
-                )
-                self.assertLessEqual(
-                    deepest_parse(
-                        lambda: sanitize_html(
-                            dropped, always_sanitize=True, disallowed_tags=COMMENT_TAGS
-                        )
+                self.assertNoLarger(
+                    lambda: sanitize_html(
+                        dropped, always_sanitize=True, disallowed_tags=COMMENT_TAGS
                     ),
-                    depth(dropped, COMMENT_TAGS),
+                    shape(dropped, COMMENT_TAGS),
                 )
+
+    def assertNoLarger(self, run, measured):
+        actual = parse_shape(run)
+        self.assertLessEqual(actual[0], measured[0], "depth")
+        self.assertLessEqual(actual[1], measured[1], "elements")
 
     def test_refused_before_any_parse_and_quickly(self) -> None:
         deep = "".join(f"<b id={i}>" for i in range(200_000))[

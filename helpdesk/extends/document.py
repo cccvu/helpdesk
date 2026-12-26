@@ -76,9 +76,12 @@ MAX_JSON_DEPTH = 32
 
 # HTML5 tree construction (bleach's, and drop_markup_data's) takes time
 # quadratic in a value's element nesting and in its text tokens, so a value past
-# either limit is refused before it is parsed (MarkupLimitError).
-MAX_MARKUP_LENGTH = 1_000_000
+# these limits is refused before it is parsed (MarkupLimitError).
+MAX_MARKUP_LENGTH = 500_000
 MAX_MARKUP_DEPTH = 512
+# Every element a parse opens, reopened formatting ones included (they can far
+# outnumber the tags); bleach's writer also walks siblings in quadratic time.
+MAX_MARKUP_ELEMENTS = 20_000
 # Every value checked in one web request, both hook passes counted: bounds the
 # parse work one request can cause, however many fields or rows it saves.
 MAX_REQUEST_MARKUP = 2 * MAX_MARKUP_LENGTH
@@ -241,17 +244,18 @@ def check_markup_length(value, label=None):
 
 def check_markup_depth(value, label=None, disallowed_tags=None):
     """Refuse value if sanitize_html, given disallowed_tags, would nest its
-    elements more than MAX_MARKUP_DEPTH deep (with DROP_MARKUP_DATA, if
-    drop_markup_data would). Check the length first: this parses value."""
-    refusal = _depth_refusal(value, label, disallowed_tags)
+    elements more than MAX_MARKUP_DEPTH deep or open more than
+    MAX_MARKUP_ELEMENTS (with DROP_MARKUP_DATA, if drop_markup_data would).
+    Check the length first: this parses value."""
+    refusal = _shape_refusal(value, label, disallowed_tags)
     if refusal:
         frappe.throw(refusal, MarkupLimitError)
 
 
 def check_markup(value, label=None, parses=(None,)):
-    """Refuse value past the length limit, the request's total or the depth
-    limit (for each check_markup_depth disallowed_tags in parses), checked in
-    that order; otherwise count it toward the request's total."""
+    """Refuse value past the length limit, the request's total or the depth and
+    element limits (for each check_markup_depth disallowed_tags in parses),
+    checked in that order; otherwise count it toward the request's total."""
     _refused(value, label, False, parses)
 
 
@@ -263,7 +267,7 @@ def _refused(value, label, unchanged, parses, count=True):
     if not refusal and count:
         total, refusal = _request_total(value)
     for parse in parses:
-        refusal = refusal or _depth_refusal(value, label, parse)
+        refusal = refusal or _shape_refusal(value, label, parse)
     if refusal and unchanged:
         return True
     if refusal:
@@ -294,27 +298,40 @@ def _request_total(value):
     )
 
 
-def _depth_refusal(value, label, disallowed_tags=None):
-    if _markup_depth(value, disallowed_tags, MAX_MARKUP_DEPTH) <= MAX_MARKUP_DEPTH:
-        return None
-    return _(
-        "{0} is nested too deeply to save (more than {1} levels of formatting). Simplify its formatting or attach the content as a file."
-    ).format(label or _("This value"), MAX_MARKUP_DEPTH)
+def _shape_refusal(value, label, disallowed_tags=None):
+    depth, elements = _markup_shape(
+        value, disallowed_tags, MAX_MARKUP_DEPTH, MAX_MARKUP_ELEMENTS
+    )
+    if depth > MAX_MARKUP_DEPTH:
+        return _(
+            "{0} is nested too deeply to save (more than {1} levels of formatting). Simplify its formatting or attach the content as a file."
+        ).format(label or _("This value"), MAX_MARKUP_DEPTH)
+    if elements > MAX_MARKUP_ELEMENTS:
+        return _(
+            "{0} has too much formatting to save (more than {1} elements). Simplify its formatting or attach the content as a file."
+        ).format(label or _("This value"), f"{MAX_MARKUP_ELEMENTS:,}")
+    return None
 
 
-def _markup_depth(value, disallowed_tags=None, limit=MAX_MARKUP_DEPTH):
-    """How deeply sanitize_html(value, disallowed_tags=...) nests elements, as
-    open elements while it parses or in the tree it builds (the fragment root
-    not counted), or limit + 1 once past limit; with DROP_MARKUP_DATA, how
-    deeply drop_markup_data's first parses do. The parse stops past limit, so
-    this takes time linear in value's length."""
+def _markup_shape(value, disallowed_tags, depth_limit, element_limit):
+    """(depth, elements): how deeply sanitize_html(value, disallowed_tags=...)
+    nests elements, as open elements while it parses or in the tree it builds,
+    and how many it opens (the fragment root not counted in either); with
+    DROP_MARKUP_DATA, drop_markup_data's first parses. The parse stops once
+    past either limit, which that one then exceeds by one, so it opens at most
+    element_limit + 1 elements, at most depth_limit + 1 deep."""
     if disallowed_tags == DROP_MARKUP_DATA:
-        plain = _parse_depth(_html5_parser(), value, limit)
-        if plain > limit:
+        plain = _parse_shape(_html5_parser(), value, depth_limit, element_limit)
+        if plain[0] > depth_limit or plain[1] > element_limit:
             return plain
         written = serialize_fragment(parse_fragment(value))
-        return max(plain, _parse_depth(_bleach_parser(None), written, limit))
-    return _parse_depth(_bleach_parser(disallowed_tags), value, limit)
+        bleached = _parse_shape(
+            _bleach_parser(None), written, depth_limit, element_limit
+        )
+        return max(plain[0], bleached[0]), max(plain[1], bleached[1])
+    return _parse_shape(
+        _bleach_parser(disallowed_tags), value, depth_limit, element_limit
+    )
 
 
 def _bleach_parser(disallowed_tags):
@@ -329,24 +346,29 @@ def _bleach_parser(disallowed_tags):
         strip=False,
         consume_entities=False,
         namespaceHTMLElements=False,
-        tree=_BLEACH_DEPTH_BUILDER,
+        tree=_BLEACH_SHAPE_BUILDER,
     )
 
 
 def _html5_parser():
     """The parser parse_fragment uses."""
-    return html5lib.HTMLParser(tree=_HTML5_DEPTH_BUILDER, namespaceHTMLElements=False)
+    return html5lib.HTMLParser(tree=_HTML5_SHAPE_BUILDER, namespaceHTMLElements=False)
 
 
-def _parse_depth(parser, value, limit):
-    parser.tree.limit = limit + 1
+def _parse_shape(parser, value, depth_limit, element_limit):
+    # The fragment root is the first open element.
+    parser.tree.limits = (depth_limit + 1, element_limit + 1)
     try:
         fragment = parser.parseFragment(value)
-    except _TooDeep:
-        return limit + 1
-    # A tree can nest deeper than the open elements ever did (a <form> leaves
-    # them early), and a later parse of it written out opens them all.
-    return max(parser.tree.openElements.deepest, _tree_depth(fragment)) - 1
+    except _TooMuchMarkup:
+        fragment = None
+    stack = parser.tree.openElements
+    deepest = stack.deepest
+    if fragment is not None:
+        # A tree can nest deeper than the open elements ever did (a <form>
+        # leaves them early), and a later parse of it written out opens them all.
+        deepest = max(deepest, _tree_depth(fragment))
+    return deepest - 1, stack.opened - 1
 
 
 def _tree_depth(element):
@@ -359,51 +381,59 @@ def _tree_depth(element):
     return deepest
 
 
-class _TooDeep(Exception):
+class _TooMuchMarkup(Exception):
     pass
 
 
-class _DepthStack(list):
-    """A tree builder's open elements, stopping the parse past limit."""
+class _ShapeStack(list):
+    """A tree builder's open elements, counting how deep they get and how many
+    are opened, and stopping the parse once past either limit."""
 
-    def __init__(self, limit):
+    def __init__(self, depth_limit, element_limit):
         super().__init__()
-        self.limit = limit
+        self.depth_limit = depth_limit
+        self.element_limit = element_limit
         self.deepest = 0
+        self.opened = 0
 
     def append(self, element):
         super().append(element)
-        self._grew()
+        self._opened()
 
     def insert(self, index, element):
         super().insert(index, element)
-        self._grew()
+        self._opened()
 
-    def _grew(self):
+    def __setitem__(self, index, element):
+        super().__setitem__(index, element)
+        self._opened()
+
+    def _opened(self):
+        self.opened += 1
         self.deepest = max(self.deepest, len(self))
-        if len(self) > self.limit:
-            raise _TooDeep
+        if self.deepest > self.depth_limit or self.opened > self.element_limit:
+            raise _TooMuchMarkup
 
 
-def _depth_tree_builder(etree_builder):
-    """etree_builder, measuring its open elements (_DepthStack) and skipping
+def _shape_tree_builder(etree_builder):
+    """etree_builder, measuring its open elements (_ShapeStack) and skipping
     text, which never shapes the tree and is quadratic for html5lib to append."""
 
-    class DepthTreeBuilder(etree_builder):
-        limit = float("inf")
+    class ShapeTreeBuilder(etree_builder):
+        limits = (float("inf"), float("inf"))
 
         def reset(self):
             super().reset()
-            self.openElements = _DepthStack(self.limit)
+            self.openElements = _ShapeStack(*self.limits)
 
         def insertText(self, data, parent=None):
             pass
 
-    return DepthTreeBuilder
+    return ShapeTreeBuilder
 
 
-_BLEACH_DEPTH_BUILDER = _depth_tree_builder(getTreeBuilder("etree"))
-_HTML5_DEPTH_BUILDER = _depth_tree_builder(html5lib.getTreeBuilder("etree"))
+_BLEACH_SHAPE_BUILDER = _shape_tree_builder(getTreeBuilder("etree"))
+_HTML5_SHAPE_BUILDER = _shape_tree_builder(html5lib.getTreeBuilder("etree"))
 
 
 def sanitize_markup(value, linkify=False):
