@@ -393,13 +393,17 @@ def _build_index():
 
 def build_index_in_background():
     if not frappe.cache().get_value("helpdesk_search_indexing_in_progress"):
-        frappe.enqueue(_build_index, queue="long")
+        frappe.enqueue(_build_index_if_supported, queue="long")
 
 
 def build_index_if_not_exists():
     search = HelpdeskSearch()
     if search.index_exists():
         return
+    _build_index_if_supported()
+
+
+def _build_index_if_supported():
     try:
         _build_index()
     except ResponseError as e:

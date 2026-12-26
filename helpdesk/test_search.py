@@ -11,6 +11,7 @@ from helpdesk.search import (
     HelpdeskSearch,
     Search,
     _build_index,
+    _build_index_if_supported,
     build_index,
     build_index_if_not_exists,
     build_index_in_background,
@@ -155,7 +156,13 @@ class TestBuildIndex(FrappeTestCase):
     def test_background_build_enqueues_the_internal_builder(self) -> None:
         with mock.patch("frappe.enqueue") as enqueue:
             build_index_in_background()
-        enqueue.assert_called_once_with(_build_index, queue="long")
+        enqueue.assert_called_once_with(_build_index_if_supported, queue="long")
+
+    def test_background_build_skips_when_redisearch_is_missing(self) -> None:
+        self.build.side_effect = ResponseError("unknown command 'FT.CREATE'")
+        _build_index_if_supported()
+        self.build.assert_called_once()
+        self.assertFalse(frappe.cache().get_value(IN_PROGRESS))
 
     def test_failed_build_clears_the_in_progress_flag(self) -> None:
         self.build.side_effect = RuntimeError("index unavailable")
