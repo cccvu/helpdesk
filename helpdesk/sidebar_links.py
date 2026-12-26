@@ -82,6 +82,8 @@ def _parse_sidebar_link(index, entry):
         elif meta.istable:
             reason = "doctype is a child table, which has no list view"
         else:
+            # The canonical name, whatever the config's casing: get_meta caches under it.
+            doctype = meta.name
             route = "/app/" + frappe.scrub(doctype).replace("_", "-")
             if not SIDEBAR_LINK_ROUTE.fullmatch(route):
                 reason = "doctype has no plain /app/ route"

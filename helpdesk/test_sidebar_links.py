@@ -84,6 +84,13 @@ class TestSidebarLinks(FrappeTestCase):
                 self.assertEqual(self.links_as(self.system_manager, value), [])
         self.assertEqual(self.error_logs(), before)
 
+    def test_a_mis_cased_doctype_uses_the_canonical_name(self):
+        entry = {**GOOD_ENTRY, "doctype": LINK_DOCTYPE.lower()}
+        with patch("frappe.has_permission", wraps=frappe.has_permission) as check:
+            links = self.links_as(self.system_manager, [entry])
+        self.assertEqual(links, [GOOD_LINK])
+        check.assert_called_once_with(LINK_DOCTYPE, "read")
+
     def test_icon_defaults_when_omitted(self):
         entry = {"label": "Service levels", "doctype": LINK_DOCTYPE}
         links = self.links_as(self.system_manager, [entry])
