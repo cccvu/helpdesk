@@ -109,7 +109,8 @@ def _get_doctype_meta(doctype):
 
 def _log_sidebar_link_error(message, dedupe=None):
     """Write `message` to the Error Log unless the same error was logged in the
-    last hour. Messages name the entry index and the reason, never user data.
+    last hour. A message names the entry index and the reason, never the entry's
+    values; only an unexpected error logs its traceback.
     """
     digest = hashlib.sha256((dedupe or message).encode()).hexdigest()[:16]
     # Never raises: logging must not break the page. Without the cache there
