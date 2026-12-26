@@ -25,6 +25,7 @@ import { isCustomerPortal } from "@/utils";
 import { translationPlugin } from "./translation";
 import CircleAlert from "~icons/lucide/circle-alert";
 import { initSocket } from "./socket";
+import { isChunkLoadError, reloadOnce } from "./chunkReload";
 
 const globalComponents = {
   Badge,
@@ -64,7 +65,8 @@ setConfig("fallbackErrorHandler", (error) => {
 const pinia = createPinia();
 const app = createApp(App);
 
-app.use(FrappeUI);
+// The app opens its own socket below; the plugin default would open a second, unused one.
+app.use(FrappeUI, { socketio: false });
 app.use(spritePlugin);
 app.use(pinia);
 app.use(router);
@@ -80,6 +82,30 @@ for (const c in globalComponents) {
 }
 
 app.config.globalProperties.$dialog = createDialog;
+
+function reloadForStaleChunk() {
+  // Offline, the reload would only reach the browser's error page.
+  if (navigator.onLine === false) return false;
+  let storage = null;
+  try {
+    storage = window.sessionStorage;
+  } catch {
+    // Storage blocked: reloadOnce then refuses to reload.
+  }
+  return reloadOnce(storage, Date.now(), () => window.location.reload());
+}
+
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadForStaleChunk()) event.preventDefault();
+});
+router.onError((err) => {
+  if (isChunkLoadError(err) && reloadForStaleChunk()) return;
+  console.error(err);
+});
+app.config.errorHandler = (err) => {
+  if (isChunkLoadError(err) && reloadForStaleChunk()) return;
+  console.error(err);
+};
 
 let socket;
 if (import.meta.env.DEV) {

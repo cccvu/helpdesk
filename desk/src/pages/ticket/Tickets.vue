@@ -38,11 +38,13 @@
       @update="onViewModalUpdate"
     />
     <BulkReplyModal
+      v-if="bulkReplyOpened"
       v-model="showBulkReplyModal"
       :selections="listSelections"
       @success="listViewRef?.unselectAll()"
     />
     <BulkEditModal
+      v-if="bulkEditOpened"
       v-model="showBulkEditModal"
       :selections="listSelections"
       @success="reset(true)"
@@ -61,8 +63,6 @@ import { TicketIcon } from "@/components/icons";
 import IndicatorIcon from "@/components/icons/IndicatorIcon.vue";
 import TicketPriority from "@/components/TicketPriority.vue";
 import BulkAssignModal from "@/components/ticket-agent/BulkAssignModal.vue";
-import BulkEditModal from "@/components/ticket-agent/BulkEditModal.vue";
-import BulkReplyModal from "@/components/ticket-agent/BulkReplyModal.vue";
 import ExportModal from "@/components/ticket/ExportModal.vue";
 import { ROW_PEEK_ATTRS } from "@/components/listRowActions.js";
 import ViewBreadcrumbs from "@/components/ViewBreadcrumbs.vue";
@@ -80,6 +80,7 @@ import { isCustomerPortal, shortDuration } from "@/utils";
 import { Badge, dayjsLocal, Tooltip, usePageMeta } from "frappe-ui";
 import {
   computed,
+  defineAsyncComponent,
   h,
   mergeProps,
   onMounted,
@@ -123,6 +124,18 @@ const showBulkReplyModal = ref(false);
 const showBulkEditModal = ref(false);
 const showBulkAssignModal = ref(false);
 
+// The reply dialog pulls in the editor and the edit dialog the field inputs,
+// so each loads on first open. Once mounted they stay mounted, so the edit
+// dialog keeps the progress listener it registers on mount.
+const BulkReplyModal = defineAsyncComponent(
+  () => import("@/components/ticket-agent/BulkReplyModal.vue")
+);
+const BulkEditModal = defineAsyncComponent(
+  () => import("@/components/ticket-agent/BulkEditModal.vue")
+);
+const bulkReplyOpened = ref(false);
+const bulkEditOpened = ref(false);
+
 // Replying, assigning and editing in bulk are agent-side actions only.
 const agentOnly = () => !isCustomerPortal.value;
 
@@ -134,6 +147,7 @@ const selectBannerActions = [
     condition: agentOnly,
     onClick: (selections: Set<string>) => {
       listSelections.value = new Set(selections);
+      bulkReplyOpened.value = true;
       showBulkReplyModal.value = true;
     },
   },
@@ -161,6 +175,7 @@ const selectBannerActions = [
     condition: agentOnly,
     onClick: (selections: Set<string>) => {
       listSelections.value = new Set(selections);
+      bulkEditOpened.value = true;
       showBulkEditModal.value = true;
     },
   },

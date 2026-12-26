@@ -1,8 +1,8 @@
 import DOMPurify from "dompurify";
 
-// DOMPurify, not sanitize-html (htmlparser2): it checks the browser's own parse,
-// so it can't disagree with how the page renders. The portal sanitizes a
-// message with sanitize-html first, then with DOMPurify here.
+// DOMPurify, not an htmlparser2-based sanitizer: it checks the browser's own
+// parse, so it can't disagree with how the page renders. The portal sanitizes
+// a message with sanitizePortalMessage first, then with sanitizeEmailHtml.
 
 // Email HTML is untrusted. A private instance keeps these settings and hooks
 // apart from any other user of DOMPurify on the page.
@@ -19,7 +19,8 @@ pagePurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
-// Plain formatting only, for HTML shown in the page itself.
+// Plain formatting only, for HTML shown in the page itself; the portal
+// message profile below extends it.
 const PLAIN_TAGS = [
   "p",
   "br",
@@ -74,6 +75,37 @@ const PLAIN_TAGS = [
   "img",
   "font",
   "center",
+];
+
+// The portal's message profile adds video and HTML5 sectioning and text tags,
+// so their text keeps its layout.
+const PORTAL_MESSAGE_TAGS = [
+  ...PLAIN_TAGS,
+  "video",
+  "address",
+  "article",
+  "aside",
+  "footer",
+  "header",
+  "hgroup",
+  "main",
+  "nav",
+  "section",
+  "figure",
+  "figcaption",
+  "bdi",
+  "bdo",
+  "data",
+  "dfn",
+  "ruby",
+  "rb",
+  "rp",
+  "rt",
+  "rtc",
+  "samp",
+  "time",
+  "var",
+  "wbr",
 ];
 
 /**
@@ -170,6 +202,35 @@ export function sanitizePageHtml(html: string): string {
       "height",
       "colspan",
       "rowspan",
+    ],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+  });
+}
+
+/**
+ * Sanitize a ticket message for the customer portal, before the email frame's
+ * own pass. Formatting, table layout, links, images and video only: no
+ * styles, classes, ids or data attributes.
+ */
+export function sanitizePortalMessage(html: string): string {
+  if (!html || !purify.isSupported) return "";
+  return purify.sanitize(html, {
+    ALLOWED_TAGS: PORTAL_MESSAGE_TAGS,
+    ALLOWED_ATTR: [
+      "href",
+      "src",
+      "alt",
+      "width",
+      "height",
+      "colspan",
+      "rowspan",
+      "border",
+      "cellpadding",
+      "cellspacing",
+      "align",
+      "valign",
+      "controls",
     ],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,

@@ -80,7 +80,7 @@
                   />
                 </div>
               </div>
-              <div v-else :class="field.color ? `text-${field.color}-600` : ''">
+              <div v-else :class="statusTextClass[field.color] ?? ''">
                 {{ field.value }}
               </div>
             </div>
@@ -119,6 +119,15 @@ const props = defineProps({
     default: false,
   },
 });
+
+// Full class names, so Tailwind's source scan generates them.
+const statusTextClass: Record<string, string> = {
+  green: "text-green-600",
+  orange: "text-orange-600",
+  red: "text-red-600",
+  gray: "text-gray-600",
+  blue: "text-blue-600",
+};
 
 const callLogData = createResource({
   url: "telephony.api.get_call_log",

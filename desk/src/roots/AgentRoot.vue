@@ -6,7 +6,8 @@
 
 <script setup lang="ts">
 import { useAuthStore } from "@/stores/auth";
-import { computed, defineAsyncComponent, onBeforeMount } from "vue";
+import { useTelephonyStore } from "@/stores/telephony";
+import { computed, defineAsyncComponent, onBeforeMount, onMounted } from "vue";
 import { useRouter } from "vue-router";
 
 import { useScreenSize } from "@/composables/screen";
@@ -34,5 +35,10 @@ onBeforeMount(() => {
   if (!authStore.hasDeskAccess) {
     router.replace({ name: "TicketsCustomer" });
   }
+});
+
+// Only the agent UI can place calls; the customer portal never asks.
+onMounted(() => {
+  if (authStore.hasDeskAccess) useTelephonyStore().fetchCallIntegrationStatus();
 });
 </script>
