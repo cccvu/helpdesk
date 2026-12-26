@@ -51,7 +51,8 @@ def get_sidebar_links():
     except Exception as exc:
         _log_sidebar_link_error(
             frappe.get_traceback(),
-            dedupe=f"{type(exc).__module__}.{type(exc).__qualname__}:{exc}",
+            # The type, not the message: a per-request message would dodge the limit.
+            dedupe=f"{type(exc).__module__}.{type(exc).__qualname__}",
         )
         return []
 
@@ -74,8 +75,12 @@ def _parse_sidebar_link(index, entry):
             isinstance(icon, str) and SIDEBAR_LINK_ICON.fullmatch(icon)
         ):
             reason = "icon must contain only a-z, 0-9 and -"
-        elif not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
+        elif (
+            not isinstance(doctype, str) or (meta := _get_doctype_meta(doctype)) is None
+        ):
             reason = "doctype is not an existing DocType"
+        elif meta.istable:
+            reason = "doctype is a child table, which has no list view"
         else:
             route = "/app/" + frappe.scrub(doctype).replace("_", "-")
             if not SIDEBAR_LINK_ROUTE.fullmatch(route):
@@ -89,6 +94,17 @@ def _parse_sidebar_link(index, entry):
                 }
     _log_sidebar_link_error(f"entry {index}: {reason}")
     return None
+
+
+def _get_doctype_meta(doctype):
+    """The DocType's meta, or None if there is no such DocType."""
+    messages = len(frappe.local.message_log)
+    try:
+        return frappe.get_meta(doctype)
+    except frappe.DoesNotExistError:
+        # get_meta queues a "not found" message for the response; drop it.
+        del frappe.local.message_log[messages:]
+        return None
 
 
 def _log_sidebar_link_error(message, dedupe=None):

@@ -138,6 +138,7 @@ class TestSidebarLinks(FrappeTestCase):
             "bad icon": {**GOOD_ENTRY, "icon": "Plug!"},
             "icon with newline": {**GOOD_ENTRY, "icon": "plug\n"},
             "doctype not a string": {"label": "Nope", "doctype": ["User"]},
+            "child table": {"label": "Roles", "doctype": "Has Role"},
         }
         for case, bad in bad_entries.items():
             with self.subTest(case=case):
@@ -147,6 +148,49 @@ class TestSidebarLinks(FrappeTestCase):
                 links = self.links_as(self.system_manager, [bad, GOOD_ENTRY])
                 self.assertEqual(links, [GOOD_LINK])
                 self.assertEqual(self.error_logs(), before + 1)
+
+    def test_a_child_table_is_skipped_and_logged(self):
+        self.assertTrue(frappe.get_meta("Has Role").istable)
+        bad = {"label": "Roles", "doctype": "Has Role"}
+        before = self.error_logs()
+        links = self.links_as(self.system_manager, [bad, GOOD_ENTRY])
+        self.assertEqual(links, [GOOD_LINK])
+        self.assertEqual(self.error_logs(), before + 1)
+        log = frappe.get_last_doc("Error Log", {"method": SIDEBAR_LINKS_ERROR_TITLE})
+        self.assertIn("entry 0: doctype is a child table", log.error)
+
+    def test_an_unknown_doctype_adds_no_message_to_the_response(self):
+        bad = {"label": "Nope", "doctype": "No Such DocType"}
+        frappe.clear_messages()
+        self.assertEqual(
+            self.links_as(self.system_manager, [bad, GOOD_ENTRY]), [GOOD_LINK]
+        )
+        self.assertEqual(frappe.local.message_log, [])
+
+    def test_exactly_ten_entries_are_kept_quietly(self):
+        entries = [{**GOOD_ENTRY, "label": f"Link {i}"} for i in range(10)]
+        before = self.error_logs()
+        links = self.links_as(self.system_manager, entries)
+        self.assertEqual(len(links), 10)
+        self.assertEqual(self.error_logs(), before)
+
+    def test_labels_are_trimmed_and_may_have_40_characters(self):
+        for label in ("x" * 40, "  " + "x" * 40 + "  ", "  Service levels "):
+            with self.subTest(label=label):
+                entry = {**GOOD_ENTRY, "label": label}
+                links = self.links_as(self.system_manager, [entry])
+                self.assertEqual(links, [{**GOOD_LINK, "label": label.strip()}])
+
+    def test_two_bad_entries_in_one_call_are_each_logged_once(self):
+        bad = [
+            {"label": "Nope", "doctype": "No Such DocType"},
+            {"label": "x" * 41, "doctype": LINK_DOCTYPE},
+        ]
+        before = self.error_logs()
+        for _ in range(2):
+            links = self.links_as(self.system_manager, [*bad, GOOD_ENTRY])
+            self.assertEqual(links, [GOOD_LINK])
+        self.assertEqual(self.error_logs(), before + 2)
 
     def test_a_value_that_is_not_a_list_is_logged(self):
         before = self.error_logs()
@@ -181,6 +225,21 @@ class TestSidebarLinks(FrappeTestCase):
         self.assertEqual(self.error_logs(), before + 1)
         log = frappe.get_last_doc("Error Log", {"method": SIDEBAR_LINKS_ERROR_TITLE})
         self.assertIn("RuntimeError: boom", log.error)
+
+    def test_unexpected_errors_are_limited_by_type_not_message(self):
+        messages = iter(["first", "second"])
+
+        def fail(*args, **kwargs):
+            raise RuntimeError(next(messages, "later"))
+
+        before = self.error_logs()
+        with patch("frappe.has_permission", side_effect=fail):
+            self.links_as(self.system_manager, [GOOD_ENTRY])
+            self.links_as(self.system_manager, [GOOD_ENTRY])
+        self.assertEqual(self.error_logs(), before + 1)
+        with patch("frappe.has_permission", side_effect=ValueError("other")):
+            self.links_as(self.system_manager, [GOOD_ENTRY])
+        self.assertEqual(self.error_logs(), before + 2)
 
     def test_a_failing_error_log_still_renders_the_links(self):
         bad = {"label": "Nope", "doctype": "No Such DocType"}
