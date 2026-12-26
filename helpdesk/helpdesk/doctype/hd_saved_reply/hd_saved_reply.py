@@ -62,7 +62,8 @@ class HDSavedReply(Document):
         those who may read the file, and a reply's mail embeds it for everyone."""
         if not (self.is_new() or self.has_value_changed("message")):
             return
-        if remove_private_media(self.message)[1]:
+        _message, removed = remove_private_media(self.message)
+        if removed:
             frappe.throw(
                 _(
                     "Saved replies can't include private images or videos: recipients can't see them. Remove them before saving."

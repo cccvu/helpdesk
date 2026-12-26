@@ -170,6 +170,21 @@ class TestFileAccess(FrappeTestCase):
             (1, twin.file_url),
         )
 
+    def test_privacy_sent_as_text_skips_the_unique_url_check(self):
+        # called directly: unchanged, only a shared file trips this check, and
+        # a save refuses that one in validate_unshared_privacy_change first
+        content = frappe.generate_hash().encode()
+        make_private_file(OWNER, content=content)
+        doc = frappe.get_doc("File", make_private_file(OTHER, content=content).name)
+        doc.load_doc_before_save()
+        doc.is_private = "1"
+        doc.validate_privacy_change_keeps_url_unique()
+        # control: taken as a change, the same file is refused
+        with patch.object(HelpdeskFile, "_privacy_changed", return_value=True):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                doc.validate_privacy_change_keeps_url_unique()
+        self.assertIn("A file with the same name already exists", str(ctx.exception))
+
     def test_privacy_change_on_an_unshared_own_file(self):
         mine = make_private_file(OWNER)
         frappe.set_user(OWNER)

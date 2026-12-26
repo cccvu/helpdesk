@@ -53,12 +53,13 @@ def get_rendered_saved_reply(ticket_id: str, saved_reply_id: str | None = None):
     saved_reply.check_permission("read")
     ticket = frappe.get_doc("HD Ticket", ticket_id)
     ticket.check_permission("read")
+    # replies saved before HDSavedReply refused private media may hold some
+    message, _removed = remove_private_media(
+        render_saved_reply(saved_reply.message, ticket)
+    )
     return {
         "title": saved_reply.title,
-        # replies saved before HDSavedReply refused private media may hold some
-        "message": remove_private_media(
-            render_saved_reply(saved_reply.message, ticket)
-        )[0],
+        "message": message,
         # Stale actions are dropped here so agents never stage one that
         # would fail after the email is already sent
         "actions": [
