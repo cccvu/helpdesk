@@ -25,6 +25,7 @@ import { isCustomerPortal } from "@/utils";
 import { translationPlugin } from "./translation";
 import CircleAlert from "~icons/lucide/circle-alert";
 import { initSocket } from "./socket";
+import { isChunkLoadError, reloadOnce } from "./chunkReload";
 
 const globalComponents = {
   Badge,
@@ -80,6 +81,28 @@ for (const c in globalComponents) {
 }
 
 app.config.globalProperties.$dialog = createDialog;
+
+function reloadForStaleChunk() {
+  let storage = null;
+  try {
+    storage = window.sessionStorage;
+  } catch {
+    // Storage blocked: reloadOnce then refuses to reload.
+  }
+  return reloadOnce(storage, Date.now(), () => window.location.reload());
+}
+
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadForStaleChunk()) event.preventDefault();
+});
+router.onError((err) => {
+  if (isChunkLoadError(err) && reloadForStaleChunk()) return;
+  console.error(err);
+});
+app.config.errorHandler = (err) => {
+  if (isChunkLoadError(err) && reloadForStaleChunk()) return;
+  console.error(err);
+};
 
 let socket;
 if (import.meta.env.DEV) {
