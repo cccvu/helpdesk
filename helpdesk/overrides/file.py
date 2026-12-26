@@ -18,8 +18,9 @@ MAX_RENAMES = 5
 class HelpdeskFile(File):
     """File with access checks Frappe v15 doesn't make yet.
 
-    Each check is its own method, and its docstring names the upstream change
-    that makes it redundant, so it can be removed once that change is in the
+    Each check is its own method (the ticket reader refusal in before_insert is
+    one call), and its docstring or comment names the upstream change that
+    makes it redundant, so it can be removed once that change is in the
     Frappe version Helpdesk runs on. No check honours ignore_permissions;
     only validate_fixed_fields skips Administrator.
     """

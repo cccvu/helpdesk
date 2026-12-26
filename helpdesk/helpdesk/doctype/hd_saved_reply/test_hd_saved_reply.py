@@ -725,11 +725,28 @@ class TestHDSavedReply(FrappeTestCase):
             '<img src="https://helpdesk.example.com/private/files/pasted.png">',
             '<img src="/private/./files/pasted.png">',
             '<video><source src="/private/files/clip.mp4"></video>',
+            '<video poster="/private/files/frame.png"></video>',
+            '<img src="/%70rivate/files/encoded.png">',
+            '<img src="/%2570rivate/files/twice.png">',
+            '<img src="/&#112;rivate/files/entity.png">',
+            '<img src="/PRIVATE/files/upper.png">',
+            '<img src="\\private\\files\\backslash.png">',
+            '<img src="/pri\tvate/files/tab.png">',
+            '<img src="/pri&#9;vate/files/tab-entity.png">',
+            '<img src="/pri&#10;vate/files/newline.png">',
         ):
             with self.subTest(media=media):
                 with self.assertRaises(frappe.ValidationError) as ctx:
                     make_saved_reply("Private Media", f"<p>Hi</p>{media}")
                 self.assertIn("private images or videos", str(ctx.exception))
+
+    def test_private_media_added_to_an_existing_reply_is_refused(self):
+        reply = make_saved_reply("Edited Reply", "<p>Hi</p>")
+        reply.message = '<p>Hi</p><img src="/private/files/pasted.png">'
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            reply.save(ignore_permissions=True)
+        self.assertIn("private images or videos", str(ctx.exception))
+        self.assertEqual(self.stored(reply.name).message, "<p>Hi</p>")
 
     def test_public_media_and_links_to_private_files_are_saved(self):
         message = (

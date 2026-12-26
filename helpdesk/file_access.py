@@ -9,6 +9,8 @@ from frappe.email.email_body import EMBED_PATTERN
 # Elements, and their attributes, a browser loads media from when it shows HTML
 MEDIA_TAGS = ("img", "video", "source")
 MEDIA_URL_ATTRIBUTES = ("src", "srcset", "poster")
+# Characters browsers drop anywhere in a URL: tab, line feed, carriage return
+URL_DROPPED = {9: None, 10: None, 13: None}
 
 
 def can_read_file_url(file_url: str, user: str | None = None) -> bool:
@@ -71,7 +73,7 @@ def remove_private_media(html: str) -> tuple[str, bool]:
     even after decoding) is returned as it is, unparsed; so is text in which
     no such element is found.
     """
-    if not html or "private" not in _unquote(unescape(html)).lower():
+    if not html or "private" not in _url_text(html):
         return html, False
     soup = BeautifulSoup(html, "html.parser")
     private = [
@@ -106,7 +108,7 @@ def _is_private_file_url(url: str) -> bool:
     """Whether `url`, on this or any site, can name a private file; errs
     towards yes."""
     # browsers drop these anywhere in a URL, and read a backslash as a slash
-    url = url.translate({9: None, 10: None, 13: None}).strip().replace("\\", "/")
+    url = url.translate(URL_DROPPED).strip().replace("\\", "/")
     try:
         path = urlsplit(url).path
     except ValueError:
@@ -114,6 +116,13 @@ def _is_private_file_url(url: str) -> bool:
     # the server resolves dot segments and repeated slashes after decoding
     path = posixpath.normpath("/" + _unquote(path).lower()) + "/"
     return "/private/files/" in path or "/private/files/" in _unquote(url).lower()
+
+
+def _url_text(html: str) -> str:
+    """`html` read as _is_private_file_url reads a URL in it, at least: entities
+    and percent-encoding decoded, dropped characters removed, lower case."""
+    text = _unquote(unescape(html).translate(URL_DROPPED))
+    return text.translate(URL_DROPPED).lower()
 
 
 def _unquote(text: str, rounds: int = 3) -> str:

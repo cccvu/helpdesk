@@ -65,7 +65,7 @@ class HDSavedReply(Document):
         if remove_private_media(self.message)[1]:
             frappe.throw(
                 _(
-                    "Saved replies can't include private images or videos. Remove them, or link to the file instead."
+                    "Saved replies can't include private images or videos: recipients can't see them. Remove them before saving."
                 )
             )
 

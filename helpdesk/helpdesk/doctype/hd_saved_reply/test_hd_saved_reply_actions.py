@@ -482,6 +482,14 @@ class TestSavedReplyPlaceholders(FrappeTestCase):
         )
         self.assertEqual(message, '<p>Printer <img src="/files/logo.png"/></p>')
 
+    def test_a_video_with_a_private_poster_and_source_is_dropped_whole(self):
+        message = self.render_stored(
+            '<p>Clip</p><video poster="/private/files/frame.png">'
+            '<source src="/private/files/clip.mp4"></video>'
+            '<img srcset="/files/a.png 1x, /PRIVATE/files/b.png 2x">'
+        )
+        self.assertEqual(message, "<p>Clip</p>")
+
     def test_message_without_private_media_renders_byte_for_byte(self):
         text = (
             '<p>{{ subject }}: <a href="/private/files/guide.pdf">guide</a>'
