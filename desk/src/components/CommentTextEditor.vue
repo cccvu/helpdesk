@@ -71,14 +71,8 @@
                 variant="solid"
                 :label="label"
                 :disabled="isDisabled"
-                :loading="loading"
-                @click="
-                  () => {
-                    loading = true;
-                    submitComment();
-                    newComment = '';
-                  }
-                "
+                :loading="loading || submitting"
+                @click="submitComment()"
               />
             </div>
           </div>
@@ -88,7 +82,12 @@
   </Editor>
 </template>
 <script setup lang="ts">
-import { FileUploader, LoadingIndicator, createResource } from "frappe-ui";
+import {
+  FileUploader,
+  LoadingIndicator,
+  createResource,
+  toast,
+} from "frappe-ui";
 import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -151,9 +150,11 @@ const { onUserType, cleanup } = useTyping(props.ticketId);
 
 const attachments = ref([]);
 const isDisabled = computed(() => {
-  return isContentEmpty(newComment.value) || loading.value;
+  return isContentEmpty(newComment.value) || loading.value || submitting.value;
 });
 const loading = ref(false);
+// Not `loading`: the FileUploader slot above overwrites that on every render.
+const submitting = ref(false);
 
 function removeAttachment(attachment) {
   attachments.value = attachments.value.filter((a) => a !== attachment);
@@ -161,9 +162,10 @@ function removeAttachment(attachment) {
 }
 
 async function submitComment() {
-  if (isContentEmpty(newComment.value)) {
+  if (submitting.value || isContentEmpty(newComment.value)) {
     return false;
   }
+  submitting.value = true;
   const comment = createResource({
     url: "run_doc_method",
     makeParams: () => ({
@@ -176,14 +178,16 @@ async function submitComment() {
       },
     }),
     onSuccess: () => {
+      submitting.value = false;
       updateOnboardingStep("comment_on_ticket");
       emit("submit");
-      loading.value = false;
       attachments.value = [];
       newComment.value = null;
     },
-    onError: () => {
-      loading.value = false;
+    onError: (error) => {
+      submitting.value = false;
+      // Keep the text so it can be fixed and sent again.
+      toast.error(error?.messages?.[0] || error?.message);
     },
   });
 
