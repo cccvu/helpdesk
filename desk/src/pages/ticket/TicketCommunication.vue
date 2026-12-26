@@ -14,7 +14,10 @@
       </div>
     </div>
 
-    <EmailContent :content="sanitize(content)" :sender="user?.name" />
+    <EmailContent
+      :content="sanitizePortalMessage(content)"
+      :sender="user?.name"
+    />
     <div class="flex flex-wrap gap-2 mb-2">
       <AttachmentItem
         v-for="a in attachments"
@@ -28,10 +31,10 @@
 
 <script setup lang="ts">
 import { AttachmentItem, UserAvatar } from "@/components";
+import { sanitizePortalMessage } from "@/emailHtml";
 import { UserInfo } from "@/types";
 import { dateFormat, dateTooltipFormat, timeAgo } from "@/utils";
 import { dayjs, Tooltip } from "frappe-ui";
-import sanitizeHtml from "sanitize-html";
 
 interface Attachment {
   file_name: string;
@@ -52,18 +55,4 @@ withDefaults(defineProps<P>(), {
   bcc: () => "",
   attachments: () => [],
 });
-
-function sanitize(html: string) {
-  return sanitizeHtml(html, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["img", "video"]),
-    allowedAttributes: {
-      a: ["href"],
-      video: ["src", "controls"],
-      img: ["src", "width", "height"],
-      table: ["border", "cellpadding", "cellspacing", "width", "data-type"],
-      td: ["colspan", "rowspan", "width", "align", "valign"],
-      th: ["colspan", "rowspan", "width", "align", "valign"],
-    },
-  });
-}
 </script>
