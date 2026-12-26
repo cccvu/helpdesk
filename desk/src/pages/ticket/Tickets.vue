@@ -125,8 +125,8 @@ const showBulkEditModal = ref(false);
 const showBulkAssignModal = ref(false);
 
 // The reply dialog pulls in the editor and the edit dialog the field inputs,
-// so each loads on first open. Once mounted they stay mounted: the reply
-// draft survives a close, and the edit dialog keeps its progress listener.
+// so each loads on first open. Once mounted they stay mounted, so the edit
+// dialog keeps the progress listener it registers on mount.
 const BulkReplyModal = defineAsyncComponent(
   () => import("@/components/ticket-agent/BulkReplyModal.vue")
 );
