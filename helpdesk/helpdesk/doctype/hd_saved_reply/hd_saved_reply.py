@@ -9,6 +9,7 @@ from frappe.model.document import Document
 from frappe.utils import escape_html
 
 from helpdesk.extends.labels import is_safe_label
+from helpdesk.file_access import remove_private_media
 from helpdesk.utils import capture_event, get_agents_team
 
 # The single registry of action types, driving validation and apply.
@@ -54,6 +55,20 @@ SHARED_REPLY_PTYPES = ("read", "select", "print", "email", "export", "report", "
 class HDSavedReply(Document):
     def validate(self):
         self.validate_actions()
+        self.validate_message_media()
+
+    def validate_message_media(self):
+        """Refuse a private image or video in the message: it shows only to
+        those who may read the file, and a reply's mail embeds it for everyone."""
+        if not (self.is_new() or self.has_value_changed("message")):
+            return
+        _message, removed = remove_private_media(self.message)
+        if removed:
+            frappe.throw(
+                _(
+                    "Saved replies can't include private images or videos: recipients can't see them. Remove them before saving."
+                )
+            )
 
     def validate_actions(self):
         actions = parse_actions(self.actions)

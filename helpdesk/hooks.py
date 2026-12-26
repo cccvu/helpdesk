@@ -124,14 +124,14 @@ doc_events = {
     },
     "ToDo": {
         "validate": [
-            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+            "helpdesk.ticket_reader.refuse_ticket_reader_activity",
             "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.check_ticket_assignment",
         ],
-        "on_trash": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+        "on_trash": "helpdesk.ticket_reader.refuse_ticket_reader_activity",
     },
     "Comment": {
-        "validate": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
-        "on_trash": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_ticket_reader_activity",
+        "validate": "helpdesk.ticket_reader.refuse_ticket_reader_activity",
+        "on_trash": "helpdesk.ticket_reader.refuse_ticket_reader_activity",
     },
     "User": {
         "on_update": "helpdesk.extends.user.sync_agent_name",
@@ -196,7 +196,7 @@ has_permission = {
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.has_permission",
     "HD Article": "helpdesk.helpdesk.doctype.hd_article.hd_article.has_permission",
     "HD View": "helpdesk.helpdesk.doctype.hd_view.hd_view.has_permission",
-    "File": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.ticket_reader_file_permission",
+    "File": "helpdesk.ticket_reader.ticket_reader_file_permission",
 }
 
 

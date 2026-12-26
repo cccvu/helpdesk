@@ -31,11 +31,10 @@ from helpdesk.helpdesk.doctype.hd_ticket.api import (
 )
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
     FEEDBACK_WEB_FORM,
+    HDTicket,
     close_tickets_after_n_days,
     has_permission,
-    is_ticket_reader,
     permission_query,
-    ticket_reader_file_permission,
 )
 from helpdesk.test_utils import (
     SLA_PRIORITY_NAME,
@@ -73,6 +72,7 @@ from helpdesk.test_utils import (
     upload_test_file,
     web_form_published,
 )
+from helpdesk.ticket_reader import is_ticket_reader, ticket_reader_file_permission
 from helpdesk.utils import is_agent
 
 ERROR_MSG_RESPONSE = "Response time differs by more than 1 second"
@@ -4018,6 +4018,9 @@ class TestTicketReaders(FrappeTestCase):
             ):
                 with self.assertRaises(frappe.PermissionError):
                     call()
+            frappe.set_user(self.agent)
+            last = ticket.get_last_communication()
+            self.assertEqual(last.reference_name, str(self.ticket.name))
             frappe.set_user("Administrator")
 
         self.assertEqual(
@@ -4027,6 +4030,12 @@ class TestTicketReaders(FrappeTestCase):
         self.assertFalse(
             frappe.get_doc("HD Ticket", self.ticket.name).get_assigned_agents()
         )
+
+    def test_last_communication_is_not_whitelisted(self):
+        # It returns the whole email, and Frappe runs a ticket's whitelisted
+        # methods for anyone who may read the ticket, requesters included.
+        with self.assertRaises(frappe.PermissionError):
+            frappe.is_whitelisted(HDTicket.get_last_communication)
 
     def test_reader_cannot_assign_unassign_or_comment_through_frappe(self):
         # (assign_to.close is the assignee's alone, in Frappe itself.)
