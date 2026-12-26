@@ -1,20 +1,33 @@
 import json
+import random
+import time
 from unittest import mock
 
 import frappe
+import html5lib.treebuilders.base
+from bleach._vendor.html5lib.treebuilders import base as bleach_treebuilders
 from frappe.model.docstatus import DocStatus
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.html_utils import sanitize_html
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
 
 from helpdesk.extends import document
 from helpdesk.extends.document import (
+    DROP_MARKUP_DATA,
+    MAX_MARKUP_DEPTH,
+    MarkupLimitError,
+    _markup_depth,
     _sanitize_doc,
     _text,
+    check_markup_depth,
+    check_markup_length,
     drop_markup_data,
     iter_elements,
     parse_fragment,
     sanitize_html_fields,
     sanitize_json_html,
+    sanitize_markup,
 )
 from helpdesk.test_utils import make_mention_html, make_ticket
 
@@ -733,6 +746,9 @@ class _FakeDoc:
     def get_all_children(self):
         return list(self._children)
 
+    def get_doc_before_save(self):
+        return None
+
     def get(self, fieldname):
         return self._values.get(fieldname)
 
@@ -838,3 +854,317 @@ class TestSanitizeSkipBranches(FrappeTestCase):
         )
         sanitize_html_fields(parent)
         self.assertNotIn("onerror", child.get("f"))
+
+
+COMMENT_TAGS = ("form", "input", "button")
+# Tags (and the text between them) the random corpus mixes: formatting tags
+# bleach reopens, tables, foreign content, raw text, tags bleach escapes,
+# unknown tags and the mention class drop_markup_data acts on.
+SOUP_TAGS = (
+    "div p b i a span table tr td th tbody caption colgroup col select option "
+    "input form button svg math mi mtext foreignObject title desc annotation-xml "
+    "object applet marquee xmp noembed iframe noscript plaintext textarea style "
+    "template li ul dd dt h1 pre listing nobr font em strong code big small tt "
+    "s u strike sub sup ruby rt br hr img area image foo html head body frameset"
+).split()
+SOUP_TEXT = ("x", " ", "&lt;", "<", "&amp;", "<!--c-->")
+
+
+def tag_soup(rng):
+    """A small random run of start tags, end tags and text."""
+    parts = []
+    for _ in range(rng.randint(1, 60)):
+        roll, tag = rng.random(), rng.choice(SOUP_TAGS)
+        if roll < 0.5:
+            parts.append(f"<{tag} id={rng.randint(0, 3)}>")
+        elif roll < 0.55:
+            parts.append(f'<{tag} class="mention">')
+        elif roll < 0.85:
+            parts.append(f"</{tag}>")
+        else:
+            parts.append(rng.choice(SOUP_TEXT))
+    return "".join(parts)
+
+
+def deepest_parse(run):
+    """The most open elements (fragment root not counted) any HTML5 parse, by
+    html5lib or by bleach's copy of it, holds while run() runs."""
+    deepest = 0
+
+    class Recording(list):
+        def append(self, element):
+            nonlocal deepest
+            super().append(element)
+            deepest = max(deepest, len(self) - 1)
+
+        def insert(self, index, element):
+            nonlocal deepest
+            super().insert(index, element)
+            deepest = max(deepest, len(self) - 1)
+
+    def recording(reset):
+        def wrapped(builder):
+            reset(builder)
+            builder.openElements = Recording()
+
+        return wrapped
+
+    with mock.patch.object(
+        html5lib.treebuilders.base.TreeBuilder,
+        "reset",
+        recording(html5lib.treebuilders.base.TreeBuilder.reset),
+    ), mock.patch.object(
+        bleach_treebuilders.TreeBuilder,
+        "reset",
+        recording(bleach_treebuilders.TreeBuilder.reset),
+    ):
+        run()
+    return deepest
+
+
+def depth(value, parse=None):
+    """_markup_depth with no limit in reach."""
+    return _markup_depth(value, parse, limit=10**6)
+
+
+class TestMarkupLimits(FrappeTestCase):
+    def setUp(self) -> None:
+        frappe.flags.markup_checked = 0
+        self.addCleanup(setattr, frappe.flags, "markup_checked", 0)
+
+    def in_request(self):
+        """Run the rest of the test as if serving a web request."""
+        previous = getattr(frappe.local, "request", None)
+        frappe.local.request = Request(EnvironBuilder(path="/").get_environ())
+        self.addCleanup(setattr, frappe.local, "request", previous)
+
+    def limits(self, **values):
+        """Lower the module's limits for the rest of the test."""
+        for name, value in values.items():
+            patcher = mock.patch.object(document, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_length_limit_boundary(self) -> None:
+        at_limit = "<p>" + "a" * (document.MAX_MARKUP_LENGTH - 3)
+        check_markup_length(at_limit)
+        with self.assertRaisesRegex(MarkupLimitError, "Description is too long"):
+            check_markup_length(at_limit + "a", "Description")
+
+    def test_depth_limit_boundary(self) -> None:
+        check_markup_depth("<div>" * MAX_MARKUP_DEPTH)
+        with self.assertRaisesRegex(MarkupLimitError, "nested too deeply"):
+            check_markup_depth("<div>" * (MAX_MARKUP_DEPTH + 1))
+        self.assertEqual(depth("<div>" * 1000), 1000)
+
+    def test_depth_is_how_bleach_nests_not_a_tag_count(self) -> None:
+        cases = {
+            # Bleach escapes <object>, so </div> closes each <div>.
+            "<div><object></div>" * 2000: 1,
+            # A formatting tag with attributes is never merged away.
+            "<b id=1>" * 600: 600,
+            # Each <table><tr><td> also opens an implied <tbody>.
+            "<table><tr><td>" * 128: 512,
+            "<table><tr><td>" * 129: 516,
+            "<svg>" + "<g>" * 511: 512,
+            "<math>" + "<mrow>" * 600: 601,
+            # Each <p> closes the one before.
+            "<p>" * 2000: 1,
+            # Escaped, never opened.
+            "<foo>" * 2000 + "<xmp>" * 2000: 0,
+            # A <form> leaves the open elements early, so the tree, and a
+            # parse of it written out, nests deeper than they did.
+            "<form><div></form>" * 300: 600,
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value[:40]):
+                self.assertEqual(depth(value), expected)
+        self.assertEqual(depth("<foo>" * 600, DROP_MARKUP_DATA), 600)
+
+    def test_disallowed_tags_change_the_depth(self) -> None:
+        # As text, a disallowed tag reopens the formatting elements a <div>
+        # closed; as a tag, a <form> doesn't.
+        value = (
+            "<div>"
+            + "".join(f"<b id={i}>" for i in range(300))
+            + "</div>"
+            + "<div>" * 300
+            + "<form>"
+        )
+        self.assertLessEqual(depth(value), MAX_MARKUP_DEPTH)
+        self.assertGreater(depth(value, COMMENT_TAGS), MAX_MARKUP_DEPTH)
+        check_markup_depth(value)
+        with self.assertRaises(MarkupLimitError):
+            check_markup_depth(value, disallowed_tags=COMMENT_TAGS)
+        self.assertEqual(depth(value, "*"), 0)
+
+    def test_no_parse_nests_deeper_than_measured(self) -> None:
+        targeted = [
+            "<div><xmp></div>",
+            "<p><form>",
+            "<select><input>",
+            "<foo><bar><baz>",
+            "<b><p>x</b>y</p>z",
+            "<b id=1><i id=2><p>x</b>y</i>z</p>",
+            "<table><td><table><td>",
+            "<svg><g><foreignObject><div>",
+            "<math><mi><b>",
+            "<form><h1></form><sub>",
+            '<font class="mention"><xmp><div id=2></xmp></div><h1>' * 8,
+        ]
+        rng = random.Random(20261226)
+        corpus = targeted + [tag_soup(rng) for _ in range(2000)]
+        for value in corpus:
+            with self.subTest(value=value):
+                for tags in (None, COMMENT_TAGS, "*"):
+                    measured = depth(value, tags)
+                    self.assertLessEqual(
+                        deepest_parse(
+                            lambda tags=tags: sanitize_html(
+                                value, always_sanitize=True, disallowed_tags=tags
+                            )
+                        ),
+                        measured,
+                    )
+                # A field's whole sanitizing, drop_markup_data's parses included.
+                self.assertLessEqual(
+                    deepest_parse(lambda: sanitize_markup(value)), depth(value)
+                )
+                # A comment's: drop_markup_data's later passes parse their own
+                # output again, which can nest a level or two deeper.
+                dropped = drop_markup_data(value)
+                self.assertLessEqual(
+                    deepest_parse(lambda: drop_markup_data(value)),
+                    depth(value, DROP_MARKUP_DATA) + 2,
+                )
+                self.assertLessEqual(
+                    deepest_parse(
+                        lambda: sanitize_html(
+                            dropped, always_sanitize=True, disallowed_tags=COMMENT_TAGS
+                        )
+                    ),
+                    depth(dropped, COMMENT_TAGS),
+                )
+
+    def test_refused_before_any_parse_and_quickly(self) -> None:
+        deep = "".join(f"<b id={i}>" for i in range(200_000))[
+            : document.MAX_MARKUP_LENGTH
+        ]
+        long = "<p>" + "a" * document.MAX_MARKUP_LENGTH
+        for value in (deep, long):
+            for doctype, field in (
+                ("HD Ticket", "description"),
+                ("Comment", "content"),
+            ):
+                with self.subTest(doctype=doctype, value=value[:20]):
+                    doc = frappe.get_doc({"doctype": doctype, field: value})
+                    with mock.patch.object(
+                        document, "sanitize_html"
+                    ) as bleach, mock.patch.object(
+                        document, "drop_markup_data"
+                    ) as drop:
+                        start = time.monotonic()
+                        with self.assertRaises(MarkupLimitError):
+                            sanitize_html_fields(doc)
+                        self.assertLess(time.monotonic() - start, 2)
+                    self.assertEqual(bleach.call_count, 0)
+                    self.assertEqual(drop.call_count, 0)
+
+    def test_request_total_counts_every_field_and_row(self) -> None:
+        self.limits(MAX_MARKUP_LENGTH=1000, MAX_REQUEST_MARKUP=2000)
+        value = "<p>" + "a" * 797  # 800 characters
+
+        def fake(values, children=()):
+            return _FakeDoc(values, {"f": HTML, "g": HTML}, children=list(children))
+
+        # Outside a request nothing is totalled.
+        for _ in range(5):
+            sanitize_html_fields(fake({"f": value, "g": value}))
+        self.in_request()
+        # Both passes of one document: 4 x 800 > 2000.
+        doc = fake({"f": value, "g": value})
+        sanitize_html_fields(doc)
+        with self.assertRaisesRegex(MarkupLimitError, "too much formatted text"):
+            sanitize_html_fields(doc)
+        # A child row counts too.
+        frappe.flags.markup_checked = 0
+        parent = fake({"f": value}, [fake({"f": value}), fake({"f": value})])
+        with self.assertRaises(MarkupLimitError):
+            sanitize_html_fields(parent)
+
+    def test_json_strings_are_checked(self) -> None:
+        def refused(content):
+            doc = frappe.get_doc(
+                {"doctype": "Workspace", "title": "x", "label": "x", "content": content}
+            )
+            with self.assertRaises(MarkupLimitError):
+                sanitize_html_fields(doc)
+
+        refused(workspace_content("<div>" * (MAX_MARKUP_DEPTH + 1)))
+        with self.assertRaises(MarkupLimitError):
+            sanitize_json_html("<div>" * (MAX_MARKUP_DEPTH + 1) + " [")
+        self.limits(MAX_MARKUP_LENGTH=1000)
+        refused(workspace_content("<p>" + "a" * 1000))
+        # The whole value too, before its strings are read.
+        whole = workspace_content(*["<b>x</b>" * 10] * 20)
+        self.assertGreater(len(whole), 1000)
+        refused(whole)
+
+    def test_a_comment_is_checked_as_its_parses_nest(self) -> None:
+        # The hook gives a comment to drop_markup_data unsanitized, whose HTML5
+        # parse nests tags bleach would escape; its controller then sanitizes it
+        # with form, input and button escaped.
+        for value in (
+            "<foo>" * (MAX_MARKUP_DEPTH + 1),
+            "<div>"
+            + "".join(f"<b id={i}>" for i in range(300))
+            + "</div>"
+            + "<div>" * 300
+            + "<form>",
+        ):
+            with self.subTest(value=value[:20]):
+                doc = frappe.get_doc(
+                    {"doctype": "Comment", "comment_type": "Comment", "content": value}
+                )
+                with self.assertRaises(MarkupLimitError):
+                    sanitize_html_fields(doc)
+
+    def test_an_unchanged_stored_value_past_a_limit_is_kept(self) -> None:
+        self.addCleanup(frappe.db.rollback)
+        self.limits(MAX_MARKUP_LENGTH=1000)
+        ticket = make_ticket(subject="markup limit", description="<p>x</p>")
+        legacy = "<p>" + "a" * 1500 + "</p>"
+        frappe.db.set_value(
+            "HD Ticket", ticket.name, "description", legacy, update_modified=False
+        )
+        ticket = frappe.get_doc("HD Ticket", ticket.name)
+        ticket.subject = "markup limit, renamed"
+        ticket.save(ignore_permissions=True)
+        stored = frappe.db.get_value(
+            "HD Ticket", ticket.name, ["subject", "description"], as_dict=True
+        )
+        self.assertEqual(stored.subject, "markup limit, renamed")
+        self.assertEqual(stored.description, legacy)
+        ticket.description = legacy + "<p>more</p>"
+        with self.assertRaisesRegex(MarkupLimitError, "Description is too long"):
+            ticket.save(ignore_permissions=True)
+        # A child row has no stored value to compare: it fails closed.
+        row = _FakeDoc({"f": legacy}, {"f": HTML})
+        with self.assertRaises(MarkupLimitError):
+            _sanitize_doc(row)
+
+    def test_an_insert_past_the_limit_is_refused_with_417(self) -> None:
+        self.limits(MAX_MARKUP_LENGTH=1000)
+        doc = frappe.get_doc(
+            {
+                "doctype": "HD Saved Reply",
+                "title": "markup-limit-test",
+                "message": "<p>" + "a" * 1000,
+            }
+        )
+        with self.assertRaises(MarkupLimitError) as caught:
+            doc.insert(ignore_permissions=True)
+        self.assertEqual(caught.exception.http_status_code, 417)
+        self.assertFalse(
+            frappe.db.exists("HD Saved Reply", {"title": "markup-limit-test"})
+        )

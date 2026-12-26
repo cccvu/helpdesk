@@ -3,9 +3,16 @@ import re
 
 import frappe
 import html5lib
+from bleach._vendor.html5lib.treebuilders import getTreeBuilder
+from bleach.html5lib_shim import BleachHTMLParser
 from frappe import _
 from frappe.utils import cstr
-from frappe.utils.html_utils import sanitize_html
+from frappe.utils.html_utils import (
+    acceptable_elements,
+    mathml_elements,
+    sanitize_html,
+    svg_elements,
+)
 
 from helpdesk.extends.setup_flags import setting_up
 
@@ -57,13 +64,45 @@ JSON_HTML_FIELDS = {
 # Fields their controller sanitizes itself (ignore_xss_filter, so the hook
 # otherwise leaves them alone) but that the desk loads into a Text Editor: /app's
 # timeline puts every comment into a mention-enabled editor for every viewer.
-# The hook still drops decoded markup from them (drop_markup_data).
-CONTROLLER_SANITIZED_FIELDS = {("Comment", "content")}
+# The hook still drops decoded markup from them (drop_markup_data). Each maps to
+# the disallowed_tags its controller passes sanitize_html, which change how
+# deeply that parse nests (check_markup_depth).
+CONTROLLER_SANITIZED_FIELDS = {("Comment", "content"): ("form", "input", "button")}
 
 # Deeper JSON in a JSON_HTML_FIELDS value is refused rather than walked: real
 # values nest a few levels (a workspace block's data), and a depth near the
 # recursion limit would otherwise escape the check.
 MAX_JSON_DEPTH = 32
+
+# HTML5 tree construction (bleach's, and drop_markup_data's) takes time
+# quadratic in a value's element nesting and in its text tokens, so a value past
+# either limit is refused before it is parsed (MarkupLimitError).
+MAX_MARKUP_LENGTH = 1_000_000
+MAX_MARKUP_DEPTH = 512
+# Every value checked in one web request, both hook passes counted: bounds the
+# parse work one request can cause, however many fields or rows it saves.
+MAX_REQUEST_MARKUP = 2 * MAX_MARKUP_LENGTH
+
+# A check_markup_depth parse: drop_markup_data's own of a value not sanitized
+# first, whose HTML5 parse nests tags bleach escapes, then bleach's of that tree
+# written out, which can nest deeper still.
+DROP_MARKUP_DATA = "drop_markup_data"
+
+# The tags Frappe's sanitize_html passes bleach (copied: it builds them inline).
+_SANITIZE_TAGS = frozenset(
+    {
+        *acceptable_elements,
+        *svg_elements,
+        *mathml_elements,
+        "html",
+        "head",
+        "meta",
+        "link",
+        "body",
+        "style",
+        "o:p",
+    }
+)
 
 # The fields that place a child row under its parent document.
 ROW_PARENT = ("parenttype", "parent", "parentfield")
@@ -110,6 +149,10 @@ def sanitize_html_fields(doc, method=None):
       escaped and corrupted; the residual gap (a meta-less name holding markup)
       has no known HTML sink.
 
+    A value too long or nested too deeply to parse in bounded time is refused
+    before any parse (MarkupLimitError), unless it is unchanged from the stored
+    document, which is then left as stored.
+
     Two additions on top of sanitize_html, for markup it keeps but the desk
     turns back into live HTML: data-* values, mention text with markup and
     Quill's embed classes (drop_markup_data), and JSON fields whose strings are
@@ -125,12 +168,15 @@ def sanitize_html_fields(doc, method=None):
     """
     if frappe.flags.in_install:
         return
-    _sanitize_doc(doc)
+    _sanitize_doc(doc, before=doc.get_doc_before_save())
     for child in doc.get_all_children():
         _sanitize_doc(child)
 
 
-def _sanitize_doc(doc):
+def _sanitize_doc(doc, before=None):
+    """Sanitize doc's fields. A field of before (the stored document) that is
+    unchanged and over a markup limit is left as stored, so it can't block an
+    unrelated edit; child rows have no before and always fail closed."""
     meta = doc.meta
     # Read stored columns directly: get_valid_dict would also reject values
     # the controller converts later in validate (a list in a JSON-text field)
@@ -145,8 +191,19 @@ def _sanitize_doc(doc):
         if not is_json_html and not MARKUP.search(value):
             continue
         fieldtype = df.get("fieldtype")
+        label = _(df.get("label") or fieldname)
+        unchanged = before is not None and (
+            _stored_text(df, before.get(fieldname)) == value
+        )
         if (doc.doctype, fieldname) in CONTROLLER_SANITIZED_FIELDS:
-            doc.set(fieldname, drop_markup_data(value))
+            if _refused(value, label, unchanged, (DROP_MARKUP_DATA,)):
+                continue
+            cleaned = drop_markup_data(value)
+            # The controller's validate parses the result next, with its own tags.
+            tags = CONTROLLER_SANITIZED_FIELDS[(doc.doctype, fieldname)]
+            if _refused(cleaned, label, unchanged, (tags,), count=False):
+                continue
+            doc.set(fieldname, cleaned)
             continue
         if (
             df.get("ignore_xss_filter")
@@ -160,11 +217,193 @@ def _sanitize_doc(doc):
         ):
             continue
         if is_json_html:
-            doc.set(fieldname, sanitize_json_html(value))
+            if _refused(value, label, unchanged, ()):
+                continue
+            doc.set(fieldname, sanitize_json_html(value, label))
         else:
+            if _refused(value, label, unchanged, (None,)):
+                continue
             doc.set(
                 fieldname, sanitize_markup(value, linkify=fieldtype == "Text Editor")
             )
+
+
+class MarkupLimitError(frappe.ValidationError):
+    """A value too long, or nested too deeply, to parse in bounded time."""
+
+
+def check_markup_length(value, label=None):
+    """Refuse value if it is longer than MAX_MARKUP_LENGTH characters."""
+    refusal = _length_refusal(value, label)
+    if refusal:
+        frappe.throw(refusal, MarkupLimitError)
+
+
+def check_markup_depth(value, label=None, disallowed_tags=None):
+    """Refuse value if sanitize_html, given disallowed_tags, would nest its
+    elements more than MAX_MARKUP_DEPTH deep (with DROP_MARKUP_DATA, if
+    drop_markup_data would). Check the length first: this parses value."""
+    refusal = _depth_refusal(value, label, disallowed_tags)
+    if refusal:
+        frappe.throw(refusal, MarkupLimitError)
+
+
+def check_markup(value, label=None, parses=(None,)):
+    """Refuse value past the length limit, the request's total or the depth
+    limit (for each check_markup_depth disallowed_tags in parses), checked in
+    that order; otherwise count it toward the request's total."""
+    _refused(value, label, False, parses)
+
+
+def _refused(value, label, unchanged, parses, count=True):
+    """check_markup, except that an unchanged value past a limit is neither
+    refused nor counted: True, so the caller leaves it as stored."""
+    refusal = _length_refusal(value, label)
+    total = None
+    if not refusal and count:
+        total, refusal = _request_total(value)
+    for parse in parses:
+        refusal = refusal or _depth_refusal(value, label, parse)
+    if refusal and unchanged:
+        return True
+    if refusal:
+        frappe.throw(refusal, MarkupLimitError)
+    if total is not None:
+        frappe.flags.markup_checked = total
+    return False
+
+
+def _length_refusal(value, label):
+    if len(value) <= MAX_MARKUP_LENGTH:
+        return None
+    return _(
+        "{0} is too long to save ({1} characters; the limit is {2}). Shorten it or attach the content as a file."
+    ).format(label or _("This value"), f"{len(value):,}", f"{MAX_MARKUP_LENGTH:,}")
+
+
+def _request_total(value):
+    """The web request's markup total with value counted, and a refusal if that
+    is past MAX_REQUEST_MARKUP; nothing outside a request (flags are per request)."""
+    if not getattr(frappe.local, "request", None):
+        return None, None
+    total = (frappe.flags.markup_checked or 0) + len(value)
+    if total <= MAX_REQUEST_MARKUP:
+        return total, None
+    return total, _(
+        "This request carries too much formatted text to save at once. Save it in parts."
+    )
+
+
+def _depth_refusal(value, label, disallowed_tags=None):
+    if _markup_depth(value, disallowed_tags, MAX_MARKUP_DEPTH) <= MAX_MARKUP_DEPTH:
+        return None
+    return _(
+        "{0} is nested too deeply to save (more than {1} levels of formatting). Simplify its formatting or attach the content as a file."
+    ).format(label or _("This value"), MAX_MARKUP_DEPTH)
+
+
+def _markup_depth(value, disallowed_tags=None, limit=MAX_MARKUP_DEPTH):
+    """How deeply sanitize_html(value, disallowed_tags=...) nests elements, as
+    open elements while it parses or in the tree it builds (the fragment root
+    not counted), or limit + 1 once past limit; with DROP_MARKUP_DATA, how
+    deeply drop_markup_data's first parses do. The parse stops past limit, so
+    this takes time linear in value's length."""
+    if disallowed_tags == DROP_MARKUP_DATA:
+        plain = _parse_depth(_html5_parser(), value, limit)
+        if plain > limit:
+            return plain
+        written = serialize_fragment(parse_fragment(value))
+        return max(plain, _parse_depth(_bleach_parser(None), written, limit))
+    return _parse_depth(_bleach_parser(disallowed_tags), value, limit)
+
+
+def _bleach_parser(disallowed_tags):
+    """The parser bleach.clean uses, configured as sanitize_html configures it."""
+    tags = set(_SANITIZE_TAGS)
+    if disallowed_tags == "*":
+        tags = set()
+    elif disallowed_tags:
+        tags.difference_update(disallowed_tags)
+    return BleachHTMLParser(
+        tags=tags,
+        strip=False,
+        consume_entities=False,
+        namespaceHTMLElements=False,
+        tree=_BLEACH_DEPTH_BUILDER,
+    )
+
+
+def _html5_parser():
+    """The parser parse_fragment uses."""
+    return html5lib.HTMLParser(tree=_HTML5_DEPTH_BUILDER, namespaceHTMLElements=False)
+
+
+def _parse_depth(parser, value, limit):
+    parser.tree.limit = limit + 1
+    try:
+        fragment = parser.parseFragment(value)
+    except _TooDeep:
+        return limit + 1
+    # A tree can nest deeper than the open elements ever did (a <form> leaves
+    # them early), and a later parse of it written out opens them all.
+    return max(parser.tree.openElements.deepest, _tree_depth(fragment)) - 1
+
+
+def _tree_depth(element):
+    """How deeply elements nest under element, counting it, without recursion."""
+    deepest, stack = 0, [(element, 1)]
+    while stack:
+        node, depth = stack.pop()
+        deepest = max(deepest, depth)
+        stack.extend((child, depth + 1) for child in node)
+    return deepest
+
+
+class _TooDeep(Exception):
+    pass
+
+
+class _DepthStack(list):
+    """A tree builder's open elements, stopping the parse past limit."""
+
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+        self.deepest = 0
+
+    def append(self, element):
+        super().append(element)
+        self._grew()
+
+    def insert(self, index, element):
+        super().insert(index, element)
+        self._grew()
+
+    def _grew(self):
+        self.deepest = max(self.deepest, len(self))
+        if len(self) > self.limit:
+            raise _TooDeep
+
+
+def _depth_tree_builder(etree_builder):
+    """etree_builder, measuring its open elements (_DepthStack) and skipping
+    text, which never shapes the tree and is quadratic for html5lib to append."""
+
+    class DepthTreeBuilder(etree_builder):
+        limit = float("inf")
+
+        def reset(self):
+            super().reset()
+            self.openElements = _DepthStack(self.limit)
+
+        def insertText(self, data, parent=None):
+            pass
+
+    return DepthTreeBuilder
+
+
+_BLEACH_DEPTH_BUILDER = _depth_tree_builder(getTreeBuilder("etree"))
+_HTML5_DEPTH_BUILDER = _depth_tree_builder(html5lib.getTreeBuilder("etree"))
 
 
 def sanitize_markup(value, linkify=False):
@@ -301,20 +540,24 @@ def _defuse(fragment):
     return changed
 
 
-def sanitize_json_html(value):
+def sanitize_json_html(value, label=None):
     """Sanitize each string in a JSON value whose strings are HTML.
 
     Only strings with markup change, and the JSON is written again only if one
     did, so a value without markup is kept exactly as given. A value that isn't
     JSON is sanitized as HTML, as any other field is. JSON nested deeper than
-    MAX_JSON_DEPTH is refused rather than stored unchecked.
+    MAX_JSON_DEPTH is refused rather than stored unchecked, and so is a string
+    over a markup limit (check_markup).
     """
     try:
         data = json.loads(value)
     except RecursionError:
         _refuse_nesting()
     except ValueError:
-        return sanitize_markup(value) if MARKUP.search(value) else value
+        if not MARKUP.search(value):
+            return value
+        check_markup(value, label)
+        return sanitize_markup(value)
     if _depth(data) > MAX_JSON_DEPTH:
         _refuse_nesting()
     changed = False
@@ -324,6 +567,7 @@ def sanitize_json_html(value):
         if isinstance(node, str):
             if not MARKUP.search(node):
                 return node
+            check_markup(node, label)
             cleaned = sanitize_markup(node)
             changed = changed or cleaned != node
             return cleaned
