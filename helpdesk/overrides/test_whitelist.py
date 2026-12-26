@@ -9,8 +9,9 @@ from frappe.tests.utils import FrappeTestCase
 import helpdesk.overrides
 
 # Every path under which /api/method reaches a module-level whitelisted
-# function of this app, imported names included. Add a path only after
-# reviewing the permission checks of what it calls.
+# function of this app, imported names included, and every whitelisted method
+# of a class the app defines (Module.Class.method; run_doc_method reaches it).
+# Add a path only after reviewing the permission checks of what it calls.
 REVIEWED = frozenset(
     {
         "helpdesk.api.agent.sent_invites",
@@ -88,8 +89,14 @@ REVIEWED = frozenset(
         "helpdesk.extends.data_import.bulk_insert",
         "helpdesk.extends.data_import.upload_file",
         "helpdesk.helpdesk.doctype.hd_agent.hd_agent.update_agent_role",
+        "helpdesk.helpdesk.doctype.hd_article.hd_article.HDArticle.set_feedback",
+        "helpdesk.helpdesk.doctype.hd_customer.hd_customer.HDCustomer.add_contacts",
+        "helpdesk.helpdesk.doctype.hd_customer.hd_customer.HDCustomer.get_contacts",
+        "helpdesk.helpdesk.doctype.hd_customer.hd_customer.HDCustomer.get_pending_invites",
         "helpdesk.helpdesk.doctype.hd_customer.hd_customer.invite_by_email",
         "helpdesk.helpdesk.doctype.hd_notification.utils.clear",
+        "helpdesk.helpdesk.doctype.hd_service_holiday_list.hd_service_holiday_list.HDServiceHolidayList.clear_table",
+        "helpdesk.helpdesk.doctype.hd_service_holiday_list.hd_service_holiday_list.HDServiceHolidayList.get_weekly_off_dates",
         "helpdesk.helpdesk.doctype.hd_service_holiday_list.hd_service_holiday_list.get_events",
         "helpdesk.helpdesk.doctype.hd_settings.helpers.get_banner_msg",
         "helpdesk.helpdesk.doctype.hd_team.hd_team.get_team_members",
@@ -105,6 +112,11 @@ REVIEWED = frozenset(
         "helpdesk.helpdesk.doctype.hd_ticket.api.new",
         "helpdesk.helpdesk.doctype.hd_ticket.api.show_outside_hours_banner",
         "helpdesk.helpdesk.doctype.hd_ticket.api.split_ticket",
+        "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.assign_agent",
+        "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.create_communication_via_contact",
+        "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.mark_seen",
+        "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.new_comment",
+        "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.reply_via_agent",
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.assign",
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.clear_notifications",
         "helpdesk.helpdesk.doctype.hd_ticket_comment.hd_ticket_comment.get_preset_emojis",
@@ -116,12 +128,105 @@ REVIEWED = frozenset(
         "helpdesk.integrations.erpnext.api.sync_hd_erpnext_customers",
         "helpdesk.overrides.document.rename",
         "helpdesk.overrides.document.rename_doc",
+        "helpdesk.overrides.file.HelpdeskFile.optimize_file",
         "helpdesk.overrides.file.zip_files",
         "helpdesk.overrides.workspace.duplicate_page",
         "helpdesk.search.build_index",
         "helpdesk.setup.welcome_ticket.add_assign",
         "helpdesk.www.helpdesk.index.get_context_for_dev",
         "helpdesk.www.helpdesk.index.is_fc_site",
+    }
+)
+
+# Test modules ship with the app and /api/method imports them too, so each
+# whitelisted function they bind is reachable under their path as well.
+TEST_MODULE_PATHS = frozenset(
+    {
+        "helpdesk.api.agent_home.test_agent_home.get_agent_tickets",
+        "helpdesk.api.agent_home.test_agent_home.get_avg_first_response_time",
+        "helpdesk.api.agent_home.test_agent_home.get_avg_resolution_time",
+        "helpdesk.api.agent_home.test_agent_home.get_avg_time_metrics",
+        "helpdesk.api.agent_home.test_agent_home.get_dashboard",
+        "helpdesk.api.agent_home.test_agent_home.get_pending_tickets",
+        "helpdesk.api.agent_home.test_agent_home.get_recent_activity",
+        "helpdesk.api.agent_home.test_agent_home.get_recent_feedback",
+        "helpdesk.api.test_contact.delete_contact",
+        "helpdesk.api.test_doc.create_category",
+        "helpdesk.api.test_doc.get_general_category_id",
+        "helpdesk.api.test_email_notifications.update_acknowledgement",
+        "helpdesk.api.test_email_notifications.update_reply_to_agents",
+        "helpdesk.api.test_email_notifications.update_reply_via_agent",
+        "helpdesk.api.test_email_notifications.update_share_feedback",
+        "helpdesk.api.test_onboarding.mark_persona_captured",
+        "helpdesk.api.test_tags.add_tag",
+        "helpdesk.api.test_tags.update_tags",
+        "helpdesk.api.test_ticket_analytics.get_ticket_analytics",
+        "helpdesk.api.test_ticket_stats.get_feedback_received",
+        "helpdesk.api.test_ticket_stats.get_ticket_stats",
+        "helpdesk.extends.test_assignment_rule.get_assignment_rules_list",
+        "helpdesk.extends.test_dashboard_widgets.create_dashboard_chart",
+        "helpdesk.extends.test_dashboard_widgets.create_number_card",
+        "helpdesk.extends.test_dashboard_widgets.create_report_chart",
+        "helpdesk.extends.test_workspace.duplicate_page",
+        "helpdesk.extends.test_workspace.savedocs",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.client_insert",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.client_rename_doc",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.client_set_value",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.get_user",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.sent_invites",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.share_add",
+        "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.update_agent_role",
+        "helpdesk.helpdesk.doctype.hd_article.test_hd_article.get_article",
+        "helpdesk.helpdesk.doctype.hd_article_category.test_hd_article_category.create_category",
+        "helpdesk.helpdesk.doctype.hd_article_category.test_hd_article_category.get_general_category_id",
+        "helpdesk.helpdesk.doctype.hd_email_feedback.test_hd_email_feedback.accept",
+        "helpdesk.helpdesk.doctype.hd_form_script.test_hd_form_script.client_set_value",
+        "helpdesk.helpdesk.doctype.hd_form_script.test_hd_form_script.get_field_dependency",
+        "helpdesk.helpdesk.doctype.hd_form_script.test_hd_form_script.get_template",
+        "helpdesk.helpdesk.doctype.hd_form_script.test_hd_form_script.get_ticket",
+        "helpdesk.helpdesk.doctype.hd_notification.test_hd_notification.clear",
+        "helpdesk.helpdesk.doctype.hd_notification.test_hd_notification.client_get",
+        "helpdesk.helpdesk.doctype.hd_notification.test_hd_notification.client_get_count",
+        "helpdesk.helpdesk.doctype.hd_notification.test_hd_notification.client_get_list",
+        "helpdesk.helpdesk.doctype.hd_notification.test_hd_notification.toggle_reaction",
+        "helpdesk.helpdesk.doctype.hd_saved_reply.test_hd_saved_reply.client_get",
+        "helpdesk.helpdesk.doctype.hd_saved_reply.test_hd_saved_reply_actions.apply_saved_reply_actions",
+        "helpdesk.helpdesk.doctype.hd_saved_reply.test_hd_saved_reply_actions.get_rendered_saved_reply",
+        "helpdesk.helpdesk.doctype.hd_team.test_hd_team.client_get",
+        "helpdesk.helpdesk.doctype.hd_team.test_hd_team.client_get_list",
+        "helpdesk.helpdesk.doctype.hd_team.test_hd_team.get_team_members",
+        "helpdesk.helpdesk.doctype.hd_ticket.test_hd_ticket.bulk_reply",
+        "helpdesk.helpdesk.doctype.hd_ticket.test_hd_ticket.get_ticket_activities",
+        "helpdesk.helpdesk.doctype.hd_ticket.test_hd_ticket.merge_ticket",
+        "helpdesk.helpdesk.doctype.hd_ticket.test_hd_ticket.new",
+        "helpdesk.helpdesk.doctype.hd_ticket.test_hd_ticket.show_outside_hours_banner",
+        "helpdesk.helpdesk.doctype.hd_ticket.test_hd_ticket.split_ticket",
+        "helpdesk.helpdesk.doctype.hd_ticket_comment.test_hd_ticket_comment.get_reactions",
+        "helpdesk.helpdesk.doctype.hd_ticket_comment.test_hd_ticket_comment.merge_ticket",
+        "helpdesk.helpdesk.doctype.hd_ticket_comment.test_hd_ticket_comment.remove",
+        "helpdesk.helpdesk.doctype.hd_ticket_comment.test_hd_ticket_comment.toggle_reaction",
+        "helpdesk.helpdesk.doctype.hd_ticket_template.test_hd_ticket_template.client_get",
+        "helpdesk.helpdesk.doctype.hd_ticket_template.test_hd_ticket_template.get_one",
+        "helpdesk.helpdesk.doctype.hd_ticket_template.test_hd_ticket_template.get_ticket_customizations",
+        "helpdesk.helpdesk.doctype.hd_view.test_hd_view.get_navigation_tickets",
+        "helpdesk.test_search.build_index",
+        "helpdesk.test_search_sqlite.get_filter_options",
+        "helpdesk.test_search_sqlite.search",
+        "helpdesk.test_utils.create_update_field_dependency",
+    }
+)
+
+
+# The paths, here and in TEST_MODULE_PATHS, that Guest may call too (allow_guest).
+GUEST = frozenset(
+    {
+        "helpdesk.api.config.get_config",
+        "helpdesk.api.general.get_translations",
+        "helpdesk.api.knowledge_base.get_article",
+        "helpdesk.extends.data_import.upload_file",
+        "helpdesk.helpdesk.doctype.hd_article.test_hd_article.get_article",
+        "helpdesk.helpdesk.doctype.hd_email_feedback.test_hd_email_feedback.accept",
+        "helpdesk.www.helpdesk.index.get_context_for_dev",
     }
 )
 
@@ -147,31 +252,46 @@ class TestOverridesBindNoWhitelistedFunction(FrappeTestCase):
 
 
 class TestEveryWhitelistedPathIsReviewed(FrappeTestCase):
-    def test_module_level_whitelisted_paths_match_the_reviewed_list(self):
-        """Whitelisted class methods (Document methods) are out of scope."""
+    def test_whitelisted_paths_match_the_reviewed_lists(self):
         root = Path(helpdesk.__file__).parent
-        found = set()
+        found, in_tests, guest = set(), set(), set()
         # Files, not pkgutil: api/settings has no __init__.py. Every module, as
         # one may import an endpoint without ever saying "whitelist".
         for path in root.rglob("*.py"):
             parts = path.relative_to(root.parent).with_suffix("").parts
-            if (
+            is_test = (
                 parts[-1].startswith("test_")
                 or parts[-1].endswith("_test")
                 or "tests" in parts
-            ):
-                continue
+            )
             if parts[-1] == "__init__":
                 parts = parts[:-1]
             name = ".".join(parts)
+            functions = []
             for attr, value in vars(importlib.import_module(name)).items():
-                if inspect.isfunction(value) and value in frappe.whitelisted:
-                    found.add(f"{name}.{attr}")
-        new = "".join(f"\n  {p}" for p in sorted(found - REVIEWED))
-        stale = "".join(f"\n  {p}" for p in sorted(REVIEWED - found))
-        self.assertTrue(
-            found == REVIEWED,
-            "The whitelisted endpoints differ from REVIEWED. Check the permission "
-            "checks of each new one before adding it, and drop each stale one."
-            f"\nNew, unreviewed:{new}\nStale:{stale}",
-        )
+                if inspect.isfunction(value):
+                    functions.append((f"{name}.{attr}", value))
+                elif inspect.isclass(value) and value.__module__ == name:
+                    functions += [
+                        (f"{name}.{attr}.{method}", fn)
+                        for method, fn in vars(value).items()
+                        if inspect.isfunction(fn)
+                    ]
+            for endpoint, fn in functions:
+                if fn in frappe.whitelisted:
+                    (in_tests if is_test else found).add(endpoint)
+                    if fn in frappe.guest_methods:
+                        guest.add(endpoint)
+        for label, actual, reviewed in (
+            ("REVIEWED", found, REVIEWED),
+            ("TEST_MODULE_PATHS", in_tests, TEST_MODULE_PATHS),
+            ("GUEST", guest, GUEST),
+        ):
+            new = "".join(f"\n  {p}" for p in sorted(actual - reviewed))
+            stale = "".join(f"\n  {p}" for p in sorted(reviewed - actual))
+            self.assertTrue(
+                actual == reviewed,
+                f"The whitelisted endpoints differ from {label}. Check the "
+                "permission checks of each new one before adding it, and drop "
+                f"each stale one.\nNew, unreviewed:{new}\nStale:{stale}",
+            )
