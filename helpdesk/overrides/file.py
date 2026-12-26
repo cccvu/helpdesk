@@ -9,6 +9,8 @@ from frappe.core.doctype.file.file import File
 from frappe.core.doctype.file.utils import get_file_name
 from frappe.utils import cint, get_files_path
 
+from helpdesk.ticket_reader import refuse_ticket_readers, ticket_reader_file_permission
+
 # tries at a file name no other File's URL matches case-insensitively
 MAX_RENAMES = 5
 
@@ -18,24 +20,23 @@ class HelpdeskFile(File):
 
     Each check is its own method, and its docstring names the upstream change
     that makes it redundant, so it can be removed once that change is in the
-    Frappe version Helpdesk runs on.
+    Frappe version Helpdesk runs on. No check honours ignore_permissions;
+    only validate_fixed_fields skips Administrator.
     """
 
     def is_downloadable(self):
-        """Also apply the ticket reader rule (hd_ticket's ticket_reader_file_permission,
-        a File has_permission hook) when a private file is served: Frappe v15's
+        """Also apply the ticket reader rule (ticket_reader_file_permission, a
+        File has_permission hook) when a private file is served: Frappe v15's
         is_downloadable checks only File's own rule, never an app's hooks.
         Redundant once is_downloadable consults the has_permission hooks."""
-        from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
-            ticket_reader_file_permission,
-        )
-
         if ticket_reader_file_permission(self, "read") is False:
             return False
         return super().is_downloadable()
 
     def before_insert(self):
-        self.refuse_ticket_readers()
+        # A reader's File naming another file's URL would be its own to read; redundant
+        # once Frappe's validate_private_file_access consults the has_permission hooks.
+        refuse_ticket_readers()
         self.validate_canonical_file_url()
         self.validate_has_source()
         super().before_insert()
@@ -48,15 +49,6 @@ class HelpdeskFile(File):
             self.validate_unshared_privacy_change()
             self.validate_privacy_change_keeps_url_unique()
         super().validate()
-
-    def refuse_ticket_readers(self):
-        """A ticket reader adds no File: a new File naming an existing file's URL
-        would be the reader's own, and so readable whatever the file it copies
-        (Frappe v15's validate_private_file_access checks only File's own rule).
-        Redundant once that check consults the has_permission hooks."""
-        from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import refuse_ticket_readers
-
-        refuse_ticket_readers()
 
     def validate_canonical_file_url(self):
         """Refuse a local file_url that isn't in canonical form.
@@ -87,14 +79,19 @@ class HelpdeskFile(File):
         content.
 
         Frappe treats such a File as remote and skips its path and access
-        checks, but reads `<files>/<file_name>` from disk for it later. Remove
-        when Frappe refuses it (no upstream change yet).
+        checks, but reads `<files>/<file_name>` from disk for it later. File
+        turns content that is missing or empty into b"", so a named File
+        without content is an empty upload. Remove when Frappe refuses it (no
+        upstream change yet).
         """
-        if not self.is_folder and not self.file_url and not self.get("content"):
-            frappe.throw(
-                _("Fields `file_name` or `file_url` must be set for File"),
-                frappe.MandatoryError,
-            )
+        if self.is_folder or self.file_url or self.get("content"):
+            return
+        if self.file_name:
+            frappe.throw(_("This file is empty"), frappe.MandatoryError)
+        frappe.throw(
+            _("Fields `file_name` or `file_url` must be set for File"),
+            frappe.MandatoryError,
+        )
 
     def validate_fixed_fields(self):
         """Keep an existing File's file_url and owner as they are, and its
@@ -104,8 +101,10 @@ class HelpdeskFile(File):
         permissions follow the owner and the URL, so changing either could
         grant access to another file. A File without a file_url is read from
         disk by its file_name. The privacy toggle changes file_url itself,
-        after this check, inside the parent's validate. Remove when Frappe
-        refuses these changes on update (no upstream change yet).
+        after this check, inside the parent's validate. Administrator is exempt:
+        system jobs and migrations run as Administrator and may move files.
+        Remove when Frappe refuses these changes on update (no upstream change
+        yet).
         """
         if frappe.session.user == "Administrator":
             return
@@ -132,14 +131,14 @@ class HelpdeskFile(File):
         same content hash, including other users'. Remove when Frappe copies
         instead (frappe/frappe 8a0a5ae07f on develop).
         """
-        if not self.has_value_changed("is_private"):
+        if not self._privacy_changed():
             return
         # the rewrite uses this document's content_hash, which the caller can set
         before = self.get_doc_before_save() or self
         if any(self._shares_with_another_file(doc) for doc in (self, before)):
             frappe.throw(
                 _(
-                    "This file is shared with other records, so its privacy can't be changed"
+                    "This file is shared with other records, so its privacy can't be changed. Upload it again with the privacy you want."
                 )
             )
 
@@ -152,11 +151,19 @@ class HelpdeskFile(File):
         path is free on disk. Remove when Frappe compares file URLs exactly
         (no upstream change yet).
         """
-        if not self.has_value_changed("is_private"):
+        if not self._privacy_changed():
             return
         before = self.get_doc_before_save() or self
         if self._url_in_use(self._toggled_url(before.file_url)):
             frappe.throw(_("A file with the same name already exists"))
+
+    def _privacy_changed(self) -> bool:
+        """Whether is_private changed, compared as numbers: the request can
+        send "1" for a stored 1, which has_value_changed counts as a change."""
+        before = self.get_doc_before_save()
+        if not before:
+            return True
+        return cint(self.is_private) != cint(before.is_private)
 
     def _shares_with_another_file(self, doc) -> bool:
         for fieldname in ("file_url", "content_hash"):

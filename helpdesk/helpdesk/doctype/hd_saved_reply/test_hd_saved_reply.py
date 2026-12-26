@@ -718,5 +718,40 @@ class TestHDSavedReply(FrappeTestCase):
                 self.assertNotIn("<", message)
                 self.assertNotIn('"', message)
 
+    def test_private_media_in_the_message_is_refused(self):
+        """A pasted image uploads as a private file, which recipients can't load."""
+        for media in (
+            '<img src="/private/files/pasted.png">',
+            '<img src="https://helpdesk.example.com/private/files/pasted.png">',
+            '<img src="/private/./files/pasted.png">',
+            '<video><source src="/private/files/clip.mp4"></video>',
+        ):
+            with self.subTest(media=media):
+                with self.assertRaises(frappe.ValidationError) as ctx:
+                    make_saved_reply("Private Media", f"<p>Hi</p>{media}")
+                self.assertIn("private images or videos", str(ctx.exception))
+
+    def test_public_media_and_links_to_private_files_are_saved(self):
+        message = (
+            '<p>See <a href="/private/files/guide.pdf">the guide</a></p>'
+            '<img src="/files/logo.png">'
+        )
+        reply = make_saved_reply("Public Media", message)
+        self.assertIn('src="/files/logo.png"', self.stored(reply.name).message)
+
+    def test_older_reply_with_private_media_saves_when_its_message_is_unchanged(self):
+        reply = make_saved_reply("Older Reply", "<p>Hi</p>")
+        # saved before private media were refused
+        frappe.db.set_value(
+            "HD Saved Reply",
+            reply.name,
+            "message",
+            '<img src="/private/files/old.png">',
+        )
+        reply.reload()
+        reply.scope = "Personal"
+        reply.save(ignore_permissions=True)
+        self.assertEqual(self.stored(reply.name).scope, "Personal")
+
     def tearDown(self):
         frappe.set_user("Administrator")

@@ -14,7 +14,8 @@ def validate_private_attachments(doc, method=None):
     URL there, or copies the file into a new File. On Frappe v15 neither step
     checks the user's access to the file. Remove when Frappe does (the owner
     filter frappe/frappe cb620dc4ba on develop, and the insert check
-    `validate_private_file_access` from v15.121.2).
+    `validate_private_file_access` from v15.121.2). Administrator is exempt:
+    system jobs and migrations run as Administrator and may attach any file.
     """
     if frappe.session.user == "Administrator":
         return

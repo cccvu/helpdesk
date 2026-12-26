@@ -13,7 +13,6 @@ from frappe.desk.form.assign_to import get as get_assignees
 from frappe.email.email_body import EMBED_PATTERN, get_message_id
 from frappe.model.document import Document
 from frappe.permissions import (
-    AUTOMATIC_ROLES,
     add_permission,
     setup_custom_perms,
     update_permission_property,
@@ -42,6 +41,11 @@ from helpdesk.helpdesk.doctype.hd_ticket_activity.hd_ticket_activity import (
 from helpdesk.helpdesk.utils.email import (
     default_outgoing_email_account,
     default_ticket_outgoing_email_account,
+)
+from helpdesk.ticket_reader import (
+    READER_PTYPES,
+    is_ticket_reader,
+    refuse_ticket_readers,
 )
 from helpdesk.utils import (
     capture_event,
@@ -709,6 +713,8 @@ class HDTicket(Document):
 
     @frappe.whitelist()
     def get_last_communication(self):
+        # Returns the whole email, with fields a ticket reader may not read.
+        refuse_ticket_readers()
         filters = {
             "reference_doctype": "HD Ticket",
             "reference_name": ["=", str(self.name)],
@@ -1629,33 +1635,6 @@ def permission_query(user: str | None = None):
     return _agent_query(user)
 
 
-# What a ticket reader may do with a ticket.
-READER_PTYPES = frozenset({"read", "select"})
-
-
-def get_ticket_reader_roles() -> set[str]:
-    """HD Settings' ticket reader roles, one per line. A role every user holds
-    (All, Guest, Desk User) is ignored: it would make everyone a reader."""
-    value = frappe.db.get_single_value("HD Settings", "ticket_reader_roles") or ""
-    roles = {line.strip() for line in value.splitlines()}
-    return roles - {""} - set(AUTOMATIC_ROLES)
-
-
-def is_ticket_reader(user: str | None = None) -> bool:
-    """Whether `user` is not an agent and holds one of the ticket reader roles.
-
-    A reader reads every ticket an agent would (with the DocPerms that let its
-    role read HD Ticket) and nothing else: no change, creation, deletion,
-    share, email, print or export of a ticket, and no reply, assignment or
-    comment on one. Of a ticket's files it reads only its emails'. Notes and
-    activity follow their own role permissions."""
-    user = user or frappe.session.user
-    roles = get_ticket_reader_roles()
-    if not roles or not roles.intersection(frappe.get_roles(user)):
-        return False
-    return not is_agent(user)
-
-
 def is_portal_user(user: str | None = None) -> bool:
     """Whether `user` signs in to the customer portal only: a Website User who
     is not an agent (and not Guest)."""
@@ -1670,23 +1649,6 @@ def is_active_agent(user: str | None) -> bool:
     return bool(user) and bool(
         frappe.db.exists("HD Agent", {"name": user, "is_active": 1})
     )
-
-
-def refuse_ticket_readers():
-    """Refuse a ticket reader a method that acts on a ticket it may only read:
-    Frappe runs a document's whitelisted methods for anyone who may read it."""
-    if is_ticket_reader():
-        frappe.throw(_("Not permitted"), frappe.PermissionError)
-
-
-def refuse_ticket_reader_activity(doc, method=None):
-    """A ToDo (an assignment) or Comment on a ticket or one of its emails, by a
-    ticket reader. Frappe lets anyone who may read a document assign it,
-    unassign it and comment on it (frappe.desk.form.assign_to,
-    frappe.desk.form.utils.add_comment)."""
-    reference = doc.reference_type if doc.doctype == "ToDo" else doc.reference_doctype
-    if reference in ("HD Ticket", "Communication"):
-        refuse_ticket_readers()
 
 
 def check_ticket_assignment(doc, method=None):
@@ -1709,15 +1671,6 @@ def check_ticket_assignment(doc, method=None):
         frappe.throw(_("Only agents can assign tickets"), frappe.PermissionError)
     if not is_active_agent(doc.allocated_to):
         frappe.throw(_("Tickets can only be assigned to active agents"))
-
-
-def ticket_reader_file_permission(doc, ptype=None, user=None, debug=False):
-    """A ticket reader reads only files attached to a Communication (a ticket's
-    emails): Frappe lets anyone who may read a document read its files, and a
-    ticket's own files include its notes' attachments. Undecided otherwise."""
-    if doc.attached_to_doctype != "Communication" and is_ticket_reader(user):
-        return False
-    return None
 
 
 def _customer_query(user: str) -> str:

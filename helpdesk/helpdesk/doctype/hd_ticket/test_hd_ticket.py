@@ -33,9 +33,7 @@ from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
     FEEDBACK_WEB_FORM,
     close_tickets_after_n_days,
     has_permission,
-    is_ticket_reader,
     permission_query,
-    ticket_reader_file_permission,
 )
 from helpdesk.test_utils import (
     SLA_PRIORITY_NAME,
@@ -73,6 +71,7 @@ from helpdesk.test_utils import (
     upload_test_file,
     web_form_published,
 )
+from helpdesk.ticket_reader import is_ticket_reader, ticket_reader_file_permission
 from helpdesk.utils import is_agent
 
 ERROR_MSG_RESPONSE = "Response time differs by more than 1 second"
@@ -4015,9 +4014,13 @@ class TestTicketReaders(FrappeTestCase):
                 lambda: ticket.create_communication_via_contact(message="Reply"),
                 lambda: ticket.assign_agent(self.agent),
                 ticket.mark_seen,
+                ticket.get_last_communication,
             ):
                 with self.assertRaises(frappe.PermissionError):
                     call()
+            frappe.set_user(self.agent)
+            last = ticket.get_last_communication()
+            self.assertEqual(last.reference_name, str(self.ticket.name))
             frappe.set_user("Administrator")
 
         self.assertEqual(

@@ -459,6 +459,37 @@ class TestSavedReplyPlaceholders(FrappeTestCase):
         self.assertTrue(ticket.key)
         self.assertEqual(message, text)
 
+    def render_stored(self, message, **ticket_fields):
+        """Render `message` stored as is, as replies saved before HD Saved Reply
+        refused private media were (the save would refuse or sanitize it)."""
+        reply = make_saved_reply_with_message("Stored As Is", "Hello")
+        frappe.db.set_value("HD Saved Reply", reply.name, "message", message)
+        ticket = make_ticket(**ticket_fields)
+        frappe.set_user(AGENT)
+        try:
+            rendered = get_rendered_saved_reply(
+                ticket_id=ticket.name, saved_reply_id=reply.name
+            )
+        finally:
+            frappe.set_user("Administrator")
+        return rendered["message"]
+
+    def test_private_media_is_dropped_from_older_replies(self):
+        message = self.render_stored(
+            '<p>{{ subject }} <img src="/private/files/pasted.png">'
+            '<img src="/files/logo.png"></p>',
+            subject="Printer",
+        )
+        self.assertEqual(message, '<p>Printer <img src="/files/logo.png"/></p>')
+
+    def test_message_without_private_media_renders_byte_for_byte(self):
+        text = (
+            '<p>{{ subject }}: <a href="/private/files/guide.pdf">guide</a>'
+            '<img src="/files/logo.png"></p>'
+        )
+        message = self.render_stored(text, subject="Printer")
+        self.assertEqual(message, text.replace("{{ subject }}", "Printer"))
+
     def test_empty_value_renders_as_empty_text(self):
         frappe.db.set_value("User", AGENT, "middle_name", None)
         message, ticket = self.render("[{{ middle_name }}][{{ resolution_details }}]")
