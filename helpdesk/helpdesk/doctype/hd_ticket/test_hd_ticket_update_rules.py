@@ -9,12 +9,15 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.ticket import assign_ticket_to_agent
 from helpdesk.test_utils import (
+    add_contact_in_customer,
     assign_as,
     create_contact,
+    create_customer,
     create_user,
     deactivated_agent,
     insert_as,
     make_agent,
+    make_team,
     make_ticket,
     set_value_as,
     unassign_as,
@@ -26,6 +29,8 @@ INTEGRATION_USER = "rules_integration_user@example.com"
 INTEGRATION_ROLE = "Rules Ticket Integration"
 AGENT = "rules_agent@example.com"
 AGENT2 = "rules_agent2@example.com"
+MANAGED_CUSTOMER = "Rules Managed Customer"
+OTHER_CUSTOMER = "Rules Other Customer"
 
 
 @contextmanager
@@ -143,7 +148,7 @@ def only_rule_assigning(agent: str):
 class TestHDTicketUpdateRules(FrappeTestCase):
     def setUp(self):
         frappe.set_user("Administrator")
-        create_contact("Rules Portal", PORTAL_USER)
+        self.portal_contact = create_contact("Rules Portal", PORTAL_USER)["contact"]
         make_agent(AGENT)
         make_agent(AGENT2)
 
@@ -306,6 +311,89 @@ class TestHDTicketUpdateRules(FrappeTestCase):
         set_value_as(AGENT, "HD Ticket", ticket.name, {"via_customer_portal": 1})
         self.assertEqual(
             frappe.db.get_value("HD Ticket", ticket.name, "via_customer_portal"), 1
+        )
+
+    # contact and customer
+
+    def requester_tickets(self):
+        """A customer PORTAL_USER manages, and another requester's tickets:
+        one under that customer and one under another customer."""
+        other_contact = create_contact("Rules Other", OTHER_REQUESTER)["contact"]
+        managed = create_customer(MANAGED_CUSTOMER)
+        add_contact_in_customer(managed, self.portal_contact, is_manager=True)
+        add_contact_in_customer(managed, other_contact)
+        add_contact_in_customer(create_customer(OTHER_CUSTOMER), other_contact)
+        frappe.set_user("Administrator")
+        values = {"raised_by": OTHER_REQUESTER, "contact": other_contact}
+        return (
+            make_ticket(customer=MANAGED_CUSTOMER, **values),
+            make_ticket(customer=OTHER_CUSTOMER, **values),
+        )
+
+    def test_non_agent_cannot_take_over_another_contacts_ticket(self):
+        _, ticket = self.requester_tickets()
+        fields = ["contact", "raised_by", "customer", "owner"]
+        before = frappe.db.get_value("HD Ticket", ticket.name, fields, as_dict=True)
+        mine = {
+            "contact": self.portal_contact,
+            "raised_by": PORTAL_USER,
+            "customer": MANAGED_CUSTOMER,
+        }
+        for values in [{k: v} for k, v in mine.items()] + [mine]:
+            with self.subTest(values=values):
+                with self.assertRaises(frappe.PermissionError):
+                    set_value_as(PORTAL_USER, "HD Ticket", ticket.name, values)
+                self.assertEqual(
+                    frappe.db.get_value("HD Ticket", ticket.name, fields, as_dict=True),
+                    before,
+                )
+
+    def test_non_agent_cannot_change_contact_or_customer_of_own_ticket(self):
+        self.requester_tickets()
+        ticket = self.portal_ticket(contact=self.portal_contact)
+        other_contact = frappe.db.get_value("Contact", {"user": OTHER_REQUESTER})
+        for values in ({"contact": other_contact}, {"customer": OTHER_CUSTOMER}):
+            with self.subTest(values=values):
+                with self.assertRaises(frappe.PermissionError) as raised:
+                    set_value_as(PORTAL_USER, "HD Ticket", ticket.name, values)
+                self.assertIn(
+                    "Only agents can change a ticket's contact or customer",
+                    str(raised.exception),
+                )
+
+    def test_customer_manager_can_edit_their_customers_tickets(self):
+        ticket, _ = self.requester_tickets()
+        set_value_as(PORTAL_USER, "HD Ticket", ticket.name, {"status": "Closed"})
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, "status"), "Closed"
+        )
+
+    def test_agent_can_change_contact_and_customer(self):
+        _, ticket = self.requester_tickets()
+        values = {"contact": self.portal_contact, "customer": MANAGED_CUSTOMER}
+        set_value_as(AGENT, "HD Ticket", ticket.name, values)
+        self.assertEqual(
+            frappe.db.get_value(
+                "HD Ticket", ticket.name, ["contact", "customer"], as_dict=True
+            ),
+            values,
+        )
+
+    def test_agent_outside_the_team_cannot_gain_a_ticket_by_raising_it(self):
+        make_team("Rules Team In", members=[AGENT])
+        make_team("Rules Team Out", members=[AGENT2])
+        frappe.db.set_single_value("HD Settings", "restrict_tickets_by_agent_group", 1)
+        self.addCleanup(
+            frappe.db.set_single_value,
+            "HD Settings",
+            "restrict_tickets_by_agent_group",
+            0,
+        )
+        ticket = self.portal_ticket(agent_group="Rules Team In")
+        with self.assertRaises(frappe.PermissionError):
+            set_value_as(AGENT2, "HD Ticket", ticket.name, {"raised_by": AGENT2})
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, "raised_by"), PORTAL_USER
         )
 
     # assign_agent
