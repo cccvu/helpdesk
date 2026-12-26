@@ -68,6 +68,8 @@ WILDCARD_PATHS = [
     "/api/method/frappe.integrations.oauth2_logins.custom",
 ]
 
+OWN_APPS = ("helpdesk", "telephony")
+
 
 def authenticate():
     if not frappe.conf.get("block_endpoints"):
@@ -93,9 +95,7 @@ def authenticate():
     if not path.startswith("/api/"):
         return
 
-    if path.startswith("/helpdesk") or path.startswith("/api/method/helpdesk."):
-        return
-    if path.startswith("/telephony") or path.startswith("/api/method/telephony."):
+    if _is_own_app_call():
         return
 
     for p in WILDCARD_PATHS:
@@ -111,6 +111,38 @@ def authenticate():
     if path in ALLOWED_PATHS:
         return
     frappe.throw(f"Access not allowed for this URL: {path}", frappe.PermissionError)
+
+
+def _url_method(path: str) -> str:
+    """The method Frappe runs for an /api/method/ URL, as its v1 API reads it."""
+    if not path.startswith("/api/method/"):
+        return ""
+    return path[len("/api/method/") :].split("/")[0]
+
+
+def _is_own_app_call() -> bool:
+    """Whether every method the request names is defined in OWN_APPS. Which of a
+    `cmd` and an /api/ URL runs depends on the Frappe version, so both must pass."""
+    url = getattr(getattr(frappe.local, "request", None), "path", "") or ""
+    methods = [frappe.form_dict.cmd] if frappe.form_dict.cmd else []
+    if url.startswith("/api/"):
+        methods.append(_url_method(url))
+    return bool(methods) and all(_is_own_app_method(m) for m in methods)
+
+
+def _is_own_app_method(cmd) -> bool:
+    """Whether `cmd` runs a function defined in one of OWN_APPS. Frappe runs
+    whatever a dotted path names, so a module's imports are reachable too."""
+    if not isinstance(cmd, str) or cmd.split(".", 1)[0] not in OWN_APPS:
+        return False
+    try:
+        cmd = frappe.override_whitelisted_method(cmd)
+        if cmd.split(".", 1)[0] not in frappe.get_installed_apps():
+            return False
+        module = frappe.get_attr(cmd).__module__ or ""
+        return module.split(".", 1)[0] in OWN_APPS
+    except Exception:
+        return False
 
 
 def is_server_script_path(path):

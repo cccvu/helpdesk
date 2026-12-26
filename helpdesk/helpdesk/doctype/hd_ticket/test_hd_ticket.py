@@ -3889,9 +3889,9 @@ class TestTicketDeleteRights(FrappeTestCase):
         self.assertEqual(get_ticket_series_current(), 2147483647)
 
     def test_requester_and_owner_cannot_delete(self):
-        ticket = frappe.get_doc("HD Ticket", self.ticket)
         owner = create_user("delete_rights_owner@example.com").name
-        ticket.owner = owner
+        frappe.db.set_value("HD Ticket", self.ticket, "owner", owner)
+        ticket = frappe.get_doc("HD Ticket", self.ticket)
 
         for user in (self.requester, owner):
             with self.subTest(user=user):

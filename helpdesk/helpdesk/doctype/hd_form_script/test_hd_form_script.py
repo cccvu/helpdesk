@@ -16,11 +16,16 @@ from helpdesk.api.settings.field_dependency import (
     get_df_expression,
     get_field_dependency,
 )
+from helpdesk.helpdesk.doctype.hd_ticket.api import get_one as get_ticket
+from helpdesk.helpdesk.doctype.hd_ticket_template.api import get_one as get_template
 from helpdesk.test_utils import (
     DEFAULT_FIELD_DEPENDENCY_MAPPING,
+    create_contact,
     create_field_dependency,
     make_agent,
     make_agent_manager,
+    make_form_script,
+    make_ticket,
 )
 
 DEPENDENCY_NAME = "Field Dependency-ticket_type-priority"
@@ -662,3 +667,60 @@ def snapshot(names):
             fields=["name", "script", "enabled", "modified"],
         )
     }
+
+
+FORM_SCRIPT_PORTAL_USER = "form_script_portal@example.com"
+FORM_SCRIPT_AGENT = "form_script_agent@example.com"
+AGENT_SCRIPT = "// agent ticket script"
+PORTAL_SCRIPT = "// portal ticket script"
+AGENT_NEW_PAGE_SCRIPT = "// agent new ticket script"
+PORTAL_NEW_PAGE_SCRIPT = "// portal new ticket script"
+
+
+class TestFormScriptAudience(FrappeTestCase):
+    """Non-agents get only scripts meant for the customer portal."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        frappe.set_user("Administrator")
+        create_contact("Form Script Portal", FORM_SCRIPT_PORTAL_USER)
+        make_agent(FORM_SCRIPT_AGENT)
+        make_form_script("Audience Agent", AGENT_SCRIPT)
+        make_form_script("Audience Portal", PORTAL_SCRIPT, customer_portal=True)
+        make_form_script("Audience Agent New", AGENT_NEW_PAGE_SCRIPT, new_page=True)
+        make_form_script(
+            "Audience Portal New",
+            PORTAL_NEW_PAGE_SCRIPT,
+            customer_portal=True,
+            new_page=True,
+        )
+        cls.ticket = make_ticket(raised_by=FORM_SCRIPT_PORTAL_USER).name
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def ticket_scripts(self, user, is_customer_portal):
+        frappe.set_user(user)
+        ticket = get_ticket(self.ticket, is_customer_portal=is_customer_portal)
+        return ticket["_form_script"] or []
+
+    def test_portal_user_gets_only_customer_portal_scripts(self):
+        for is_customer_portal in (False, True):
+            with self.subTest(is_customer_portal=is_customer_portal):
+                scripts = self.ticket_scripts(
+                    FORM_SCRIPT_PORTAL_USER, is_customer_portal
+                )
+                self.assertNotIn(AGENT_SCRIPT, scripts)
+                self.assertIn(PORTAL_SCRIPT, scripts)
+        scripts = self.ticket_scripts(FORM_SCRIPT_AGENT, False)
+        self.assertIn(AGENT_SCRIPT, scripts)
+        self.assertNotIn(PORTAL_SCRIPT, scripts)
+
+    def test_portal_user_new_ticket_page_gets_no_agent_scripts(self):
+        frappe.set_user(FORM_SCRIPT_PORTAL_USER)
+        scripts = get_template("Default")["_form_script"] or []
+        self.assertNotIn(AGENT_NEW_PAGE_SCRIPT, scripts)
+        self.assertIn(PORTAL_NEW_PAGE_SCRIPT, scripts)
+        frappe.set_user(FORM_SCRIPT_AGENT)
+        self.assertIn(AGENT_NEW_PAGE_SCRIPT, get_template("Default")["_form_script"])

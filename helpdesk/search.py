@@ -393,13 +393,23 @@ def _build_index():
 
 def build_index_in_background():
     if not frappe.cache().get_value("helpdesk_search_indexing_in_progress"):
-        frappe.enqueue(_build_index, queue="long")
+        frappe.enqueue(_build_index_if_supported, queue="long")
 
 
 def build_index_if_not_exists():
     search = HelpdeskSearch()
-    if not search.index_exists():
+    if search.index_exists():
+        return
+    _build_index_if_supported()
+
+
+def _build_index_if_supported():
+    try:
         _build_index()
+    except ResponseError as e:
+        # Redis without the search module has no FT.* commands; nothing to build.
+        if "unknown command" not in str(e).lower():
+            raise
 
 
 @filelock("helpdesk_corpus_download", timeout=1, is_global=True)
