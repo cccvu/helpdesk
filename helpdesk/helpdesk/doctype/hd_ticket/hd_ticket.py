@@ -1540,7 +1540,7 @@ def keep_ticket_number_taken(number: int):
 
 # Check if `user` has access to this specific ticket (`doc`). This implements extra
 # permission checks which is not possible with standard permission system. This function
-# is being called from hooks. `doc` is the ticket to check against
+# is being called from hooks. Requester grants are judged on the stored ticket, not `doc`.
 def has_permission(doc, user=None, ptype=None):
     user = user or frappe.session.user
     # Only managers delete tickets, whatever the DocPerms (HD Settings copies them

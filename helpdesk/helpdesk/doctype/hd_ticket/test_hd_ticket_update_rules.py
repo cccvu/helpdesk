@@ -8,6 +8,7 @@ from frappe.permissions import setup_custom_perms
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.ticket import assign_ticket_to_agent
+from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import has_permission
 from helpdesk.test_utils import (
     add_contact_in_customer,
     assign_as,
@@ -338,6 +339,7 @@ class TestHDTicketUpdateRules(FrappeTestCase):
             "contact": self.portal_contact,
             "raised_by": PORTAL_USER,
             "customer": MANAGED_CUSTOMER,
+            "owner": PORTAL_USER,
         }
         for values in [{k: v} for k, v in mine.items()] + [mine]:
             with self.subTest(values=values):
@@ -360,6 +362,28 @@ class TestHDTicketUpdateRules(FrappeTestCase):
                     "Only agents can change a ticket's contact or customer",
                     str(raised.exception),
                 )
+
+    def test_requester_access_is_judged_on_the_stored_ticket(self):
+        """An edited copy naming the caller grants nothing, apart from the
+        refusals a save adds later."""
+        _, ticket = self.requester_tickets()
+        mine = {
+            "contact": self.portal_contact,
+            "raised_by": PORTAL_USER,
+            "customer": MANAGED_CUSTOMER,
+            "owner": PORTAL_USER,
+        }
+        for field, value in mine.items():
+            copy = frappe.get_doc("HD Ticket", ticket.name)
+            copy.set(field, value)
+            for ptype in ("read", "write"):
+                with self.subTest(field=field, ptype=ptype):
+                    self.assertFalse(has_permission(copy, PORTAL_USER, ptype))
+        self.assertFalse(has_permission(ticket.name, PORTAL_USER, "read"))
+        own = self.portal_ticket()
+        self.assertTrue(has_permission(own.name, PORTAL_USER, "read"))
+        new = frappe.get_doc({"doctype": "HD Ticket", "raised_by": PORTAL_USER})
+        self.assertTrue(has_permission(new, PORTAL_USER, "create"))
 
     def test_customer_manager_can_edit_their_customers_tickets(self):
         ticket, _ = self.requester_tickets()
