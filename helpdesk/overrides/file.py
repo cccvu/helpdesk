@@ -9,6 +9,8 @@ from frappe.core.doctype.file.file import File
 from frappe.core.doctype.file.utils import get_file_name
 from frappe.utils import cint, get_files_path
 
+from helpdesk.ticket_reader import refuse_ticket_readers, ticket_reader_file_permission
+
 # tries at a file name no other File's URL matches case-insensitively
 MAX_RENAMES = 5
 
@@ -22,20 +24,18 @@ class HelpdeskFile(File):
     """
 
     def is_downloadable(self):
-        """Also apply the ticket reader rule (hd_ticket's ticket_reader_file_permission,
-        a File has_permission hook) when a private file is served: Frappe v15's
+        """Also apply the ticket reader rule (ticket_reader_file_permission, a
+        File has_permission hook) when a private file is served: Frappe v15's
         is_downloadable checks only File's own rule, never an app's hooks.
         Redundant once is_downloadable consults the has_permission hooks."""
-        from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
-            ticket_reader_file_permission,
-        )
-
         if ticket_reader_file_permission(self, "read") is False:
             return False
         return super().is_downloadable()
 
     def before_insert(self):
-        self.refuse_ticket_readers()
+        # A reader's File naming another file's URL would be its own to read; redundant
+        # once Frappe's validate_private_file_access consults the has_permission hooks.
+        refuse_ticket_readers()
         self.validate_canonical_file_url()
         self.validate_has_source()
         super().before_insert()
@@ -48,15 +48,6 @@ class HelpdeskFile(File):
             self.validate_unshared_privacy_change()
             self.validate_privacy_change_keeps_url_unique()
         super().validate()
-
-    def refuse_ticket_readers(self):
-        """A ticket reader adds no File: a new File naming an existing file's URL
-        would be the reader's own, and so readable whatever the file it copies
-        (Frappe v15's validate_private_file_access checks only File's own rule).
-        Redundant once that check consults the has_permission hooks."""
-        from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import refuse_ticket_readers
-
-        refuse_ticket_readers()
 
     def validate_canonical_file_url(self):
         """Refuse a local file_url that isn't in canonical form.
