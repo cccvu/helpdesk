@@ -4,6 +4,7 @@ from unittest import mock
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.extends import document
 from helpdesk.patches import drop_markup_from_stored_html as patch
 from helpdesk.test_utils import make_mention_html, make_ticket
 
@@ -202,6 +203,21 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
         with self.assertNoWrites():
             self.run_patch()
 
+    def test_a_formula_class_alone_is_found(self) -> None:
+        # Its only needle is the class name: the patch must look for every one.
+        formula = '<p><span class="ql-formula">x</span></p>'
+        self.assertEqual(
+            [needle for needle in patch.NEEDLES if needle in formula], ["ql-formula"]
+        )
+        frappe.db.set_value(
+            "HD Ticket", self.ticket.name, "description", formula, update_modified=False
+        )
+        self.run_patch()
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket.name, "description"),
+            "<p><span>x</span></p>",
+        )
+
     def test_quotes_the_earlier_sanitizer_rewrote_are_put_back(self) -> None:
         mangled = json.dumps(
             [
@@ -231,6 +247,18 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
         self.run_patch()
         self.assertEqual(
             frappe.db.get_value("Workspace", self.workspace.name, "content"), deep
+        )
+
+    def test_a_value_past_a_markup_limit_is_left_and_named(self) -> None:
+        with mock.patch.object(
+            document, "MAX_MARKUP_LENGTH", len(PLANTED) - 1
+        ), mock.patch("builtins.print") as printed:
+            self.run_patch()
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket.name, "description"), PLANTED
+        )
+        printed.assert_any_call(
+            f"Left HD Ticket {self.ticket.name}: its description can't be cleaned"
         )
 
     def test_covers_the_text_editor_fields(self) -> None:
