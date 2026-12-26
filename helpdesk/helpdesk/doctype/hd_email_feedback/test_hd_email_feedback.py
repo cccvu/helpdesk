@@ -76,6 +76,19 @@ class TestHDEmailFeedback(FrappeTestCase):
             self.submit_as_guest(self.ticket.key)
         self.assertEqual(self.feedback_count(), 1)
 
+    def test_stored_feedback_saves_again_and_its_key_stays_unique(self):
+        feedback = self.insert_feedback(self.ticket.key)
+        feedback.feedback_extra = "Edited"
+        feedback.save(ignore_permissions=True)
+        self.assertEqual(
+            frappe.db.get_value("HD Email Feedback", feedback.name, "feedback_extra"),
+            "Edited",
+        )
+
+        with self.assertRaisesRegex(frappe.ValidationError, INVALID_LINK):
+            self.insert_feedback(self.ticket.key)
+        self.assertEqual(self.feedback_count(), 1)
+
     def test_unknown_key_is_refused(self):
         with self.assertRaisesRegex(frappe.ValidationError, INVALID_LINK):
             self.submit_as_guest(str(uuid.uuid4()))

@@ -31,7 +31,11 @@ class HDEmailFeedback(Document):
         return ticket
 
     def validate_existing_feedback(self):
-        if frappe.db.exists("HD Email Feedback", {"key": ("=", self.key)}):
+        filters = {"key": ("=", self.key)}
+        if not self.is_new():
+            # A stored row re-saves; another row with its key is still refused.
+            filters["name"] = ("!=", self.name)
+        if frappe.db.exists("HD Email Feedback", filters):
             self.throw_invalid_key()
 
     def throw_invalid_key(self):

@@ -1,5 +1,6 @@
 import json
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import frappe
 import frappe.client
@@ -22,6 +23,7 @@ REQUESTER = "identity_guard_requester@example.com"
 OTHER_REQUESTER = "identity_guard_other_requester@example.com"
 PRIVATE = "Identity Guard Private Reply"
 COPY = "Identity Guard Copied Reply"
+REFUSED = "An update can't save a record as new or change its name or doctype."
 
 
 class TestRefuseIdentityChanges(FrappeTestCase):
@@ -30,6 +32,7 @@ class TestRefuseIdentityChanges(FrappeTestCase):
 
     def setUp(self):
         frappe.set_user("Administrator")
+        self.suite_update = Document.update
         self.addCleanup(setattr, Document, "update", Document.update)
         refuse_identity_changes()
         make_agent(AGENT)
@@ -74,6 +77,13 @@ class TestRefuseIdentityChanges(FrappeTestCase):
         self.assertIn(INSTALLER, frappe.get_hooks("before_request"))
         self.assertIn(INSTALLER, frappe.get_hooks("before_job"))
 
+    def test_before_tests_installs_the_guard_for_every_test(self):
+        self.assertIn(
+            "helpdesk.test_utils.before_tests", frappe.get_hooks("before_tests")
+        )
+        # Already in place before setUp installs it for this class
+        self.assertTrue(getattr(self.suite_update, "_refuses_identity_changes", False))
+
     def test_installer_is_idempotent(self):
         installed = Document.update
         refuse_identity_changes()
@@ -107,6 +117,66 @@ class TestRefuseIdentityChanges(FrappeTestCase):
             frappe.set_user("Administrator")
         self.assertEqual(len(failed), 1)
         self.assertIn("PermissionError", failed[0]["exc"])
+        self.assert_reply_untouched(before)
+
+    def test_v2_update_cannot_change_a_records_identity(self):
+        from frappe.api.v2 import update_doc
+
+        before = frappe.db.count("HD Saved Reply")
+        previous_form = frappe.local.form_dict
+        self.addCleanup(setattr, frappe.local, "form_dict", previous_form)
+        for values in (
+            {"__islocal": 1, "title": COPY},
+            {"name": "", "title": COPY},
+            {"name": self.make_reply(AGENT, COPY + " 2"), "title": COPY},
+        ):
+            with self.subTest(values=values), self.rolled_back():
+                frappe.set_user(AGENT)  # resets form_dict, so set it after
+                frappe.local.form_dict = frappe._dict(values)
+                try:
+                    with self.assertRaisesRegex(frappe.PermissionError, REFUSED):
+                        update_doc("HD Saved Reply", self.reply)
+                finally:
+                    frappe.set_user("Administrator")
+                self.assertEqual(frappe.db.count("HD Saved Reply"), before + 1)
+                self.assertFalse(frappe.db.exists("HD Saved Reply", COPY))
+                self.assertEqual(
+                    frappe.db.get_value("HD Saved Reply", self.reply, "title"), PRIVATE
+                )
+
+    def test_bulk_edit_cannot_save_a_record_as_new(self):
+        from frappe.desk.doctype.bulk_update.bulk_update import (
+            submit_cancel_or_update_docs,
+        )
+
+        before = frappe.db.count("HD Saved Reply")
+        errors = []
+        frappe.set_user(AGENT)
+        try:
+            # Bulk edit commits each record and rolls back a failed one; patched
+            # out so the test's transaction stays intact.
+            with (
+                patch.object(frappe.db, "commit"),
+                patch.object(frappe.db, "rollback"),
+                patch.object(
+                    frappe,
+                    "log_error",
+                    side_effect=lambda *args, **kwargs: errors.append(
+                        frappe.get_traceback()
+                    ),
+                ),
+            ):
+                failed = submit_cancel_or_update_docs(
+                    "HD Saved Reply",
+                    json.dumps([self.reply]),
+                    "update",
+                    json.dumps({"__islocal": 1, "title": COPY}),
+                )
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(failed, [self.reply])
+        self.assertEqual(len(errors), 1)
+        self.assertIn(REFUSED, errors[0])
         self.assert_reply_untouched(before)
 
     def test_requester_cannot_copy_another_requesters_ticket(self):
