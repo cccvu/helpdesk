@@ -50,8 +50,7 @@ export const useTelephonyStore = defineStore("telephony", {
         this.isTwilioEnabled = Boolean(data.twilio_enabled);
         this.isExotelEnabled = Boolean(data.exotel_enabled);
         this.defaultCallingMedium = data.default_calling_medium;
-        this.isCallingEnabled = this.isTwilioEnabled || this.isExotelEnabled;
-        if (this.isCallingEnabled) this.callingWasEnabled = true;
+        this.setIsCallingEnabled(this.isTwilioEnabled || this.isExotelEnabled);
       } catch (error) {
         console.error("Failed to fetch call integration status:", error);
       } finally {
