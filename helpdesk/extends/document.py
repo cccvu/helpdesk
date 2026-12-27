@@ -77,7 +77,7 @@ MAX_JSON_DEPTH = 32
 # HTML5 tree construction (bleach's, and drop_markup_data's) takes time
 # quadratic in a value's element nesting and in its text tokens, so a value past
 # these limits is refused before it is parsed (MarkupLimitError).
-MAX_MARKUP_LENGTH = 500_000
+MAX_MARKUP_LENGTH = 375_000
 MAX_MARKUP_DEPTH = 512
 # Every element a parse opens, reopened formatting ones included (they can far
 # outnumber the tags); bleach's writer also walks siblings in quadratic time.
@@ -88,9 +88,9 @@ MAX_MARKUP_ATTRIBUTES = 64
 # Every value checked in one web request, both hook passes counted: bounds the
 # parse work one request can cause, however many fields or rows it saves. Its
 # characters, and the elements their checks found: parsed again, a short value
-# can open as many elements as a long one. One value counts at most twice its
-# cap, so the element total admits one element-heavy value per request: parse
-# time grows with elements, and two such values pass half a 60 s proxy timeout.
+# can open as many elements as a long one. One value counts at most twice each
+# cap, so the totals admit one value at a cap per request: two element-heavy
+# values, or one with a long one, parse past half a 60 s proxy read timeout.
 MAX_REQUEST_MARKUP = 2 * MAX_MARKUP_LENGTH
 MAX_REQUEST_ELEMENTS = 2 * MAX_MARKUP_ELEMENTS
 
