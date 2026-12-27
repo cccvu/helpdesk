@@ -88,9 +88,11 @@ MAX_MARKUP_ATTRIBUTES = 64
 # Every value checked in one web request, both hook passes counted: bounds the
 # parse work one request can cause, however many fields or rows it saves. Its
 # characters, and the elements their checks found: parsed again, a short value
-# can open as many elements as a long one.
+# can open as many elements as a long one. One value counts at most twice its
+# cap, so the element total admits one element-heavy value per request: parse
+# time grows with elements, and two such values pass half a 60 s proxy timeout.
 MAX_REQUEST_MARKUP = 2 * MAX_MARKUP_LENGTH
-MAX_REQUEST_ELEMENTS = 4 * MAX_MARKUP_ELEMENTS
+MAX_REQUEST_ELEMENTS = 2 * MAX_MARKUP_ELEMENTS
 
 # A _markup_shape parse: drop_markup_data's own of a value not sanitized
 # first, whose HTML5 parse nests tags bleach escapes, then bleach's of that tree
