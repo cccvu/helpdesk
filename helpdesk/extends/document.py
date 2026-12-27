@@ -78,7 +78,9 @@ MAX_JSON_DEPTH = 32
 # quadratic in a value's element nesting and in its text tokens, so a value past
 # these limits is refused before it is parsed (MarkupLimitError).
 MAX_MARKUP_LENGTH = 375_000
-MAX_MARKUP_DEPTH = 512
+# Tree construction scans the open elements for most tags, so depth multiplies
+# the cost of every element a parse opens; real formatting nests far less.
+MAX_MARKUP_DEPTH = 128
 # Every element a parse opens, reopened formatting ones included (they can far
 # outnumber the tags); bleach's writer also walks siblings in quadratic time.
 MAX_MARKUP_ELEMENTS = 20_000

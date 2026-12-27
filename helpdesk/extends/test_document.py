@@ -544,7 +544,7 @@ class TestDropMarkupData(FrappeTestCase):
 
     def test_nested_mentions_scan_each_text_once(self) -> None:
         # Untrusted input: the check stays linear however deep mentions nest.
-        depth, text = 500, "a" * 20_000
+        depth, text = MAX_MARKUP_DEPTH - 12, "a" * 20_000
         opening = '<span class="mention">' * depth
         html = f"<p>{opening}{text}{'</span>' * depth}</p>"
         with mock.patch.object(
@@ -942,6 +942,11 @@ def parse_shape(run):
     return deepest, opened
 
 
+# Formatting tags and <div>s each this many deep: within the depth limit as one
+# parse nests them, past it as the other does (twice as deep).
+NEAR_DEPTH = MAX_MARKUP_DEPTH * 3 // 5
+
+
 def shape(value, parse=None):
     """_markup_shape's (depth, elements) with no limit in reach."""
     return _markup_shape(value, parse, 10**6, 10**7)[:2]
@@ -1003,9 +1008,10 @@ class TestMarkupLimits(FrappeTestCase):
     def test_reopened_formatting_elements_count(self) -> None:
         # Each paragraph's text reopens every formatting element the <div>
         # closed, so a few tags open thousands of elements, none of them deep.
-        formatting = "".join(f"<b id={i}>" for i in range(510))
+        count = MAX_MARKUP_DEPTH - 2
+        formatting = "".join(f"<b id={i}>" for i in range(count))
         value = "<div>" + formatting + "</div>" + "<p>x</p>" * 50
-        self.assertEqual(shape(value), (511, 1 + 510 * 51 + 50))
+        self.assertEqual(shape(value), (count + 1, 1 + count * 51 + 50))
         limit = document.MAX_MARKUP_LENGTH
         value = (value + "<p>x</p>" * limit)[:limit]
         self.assertRefusedBeforeSanitizing(value, "too much formatting")
@@ -1048,9 +1054,9 @@ class TestMarkupLimits(FrappeTestCase):
         # closed; as a tag, a <form> doesn't.
         value = (
             "<div>"
-            + "".join(f"<b id={i}>" for i in range(300))
+            + "".join(f"<b id={i}>" for i in range(NEAR_DEPTH))
             + "</div>"
-            + "<div>" * 300
+            + "<div>" * NEAR_DEPTH
             + "<form>"
         )
         self.assertLessEqual(depth(value), MAX_MARKUP_DEPTH)
@@ -1230,9 +1236,9 @@ class TestMarkupLimits(FrappeTestCase):
         for value in (
             "<foo>" * (MAX_MARKUP_DEPTH + 1),
             "<div>"
-            + "".join(f"<b id={i}>" for i in range(300))
+            + "".join(f"<b id={i}>" for i in range(NEAR_DEPTH))
             + "</div>"
-            + "<div>" * 300
+            + "<div>" * NEAR_DEPTH
             + "<form>",
         ):
             with self.subTest(value=value[:20]):
@@ -1307,7 +1313,7 @@ class TestMarkupLimits(FrappeTestCase):
         # again, each item closes the one before and its text reopens every <b>.
         value = (
             "<li>"
-            + "".join(f"<b id={i}>" for i in range(500))
+            + "".join(f"<b id={i}>" for i in range(MAX_MARKUP_DEPTH - 12))
             + "<table>"
             + "<li>x" * 19_000
         )
