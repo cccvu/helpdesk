@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.model import rename_doc as frappe_rename_doc
 from frappe.model.document import Document
@@ -5,7 +7,13 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.overrides import document
 from helpdesk.overrides.document import ignore_client_validate_rename
-from helpdesk.test_utils import get_team_rule_state, make_agent, make_team, make_ticket
+from helpdesk.test_utils import (
+    create_contact,
+    get_team_rule_state,
+    make_agent,
+    make_team,
+    make_ticket,
+)
 
 
 class TestValidatedRename(FrappeTestCase):
@@ -14,6 +22,7 @@ class TestValidatedRename(FrappeTestCase):
 
     def setUp(self):
         frappe.set_user("Administrator")
+        self.addCleanup(setattr, Document, "rename", Document.rename)
         ignore_client_validate_rename()
         self.agent = make_agent("validated_rename_agent@example.com")
         self.team = make_team("Test Rename Shim", [self.agent], disabled=True).name
@@ -42,7 +51,7 @@ class TestValidatedRename(FrappeTestCase):
             doc = frappe.get_doc("HD Team", self.team)
             self.assertTrue(doc.has_permission("read"))
             # As run_doc_method calls it for a client.
-            with self.assertRaisesRegex(frappe.ValidationError, "write permission"):
+            with self.assertRaises(frappe.PermissionError):
                 doc.run_method(
                     "rename", name="Test Rename Shim 2", validate_rename=False
                 )
@@ -96,6 +105,92 @@ class TestValidatedRename(FrappeTestCase):
 
         self.assertEqual(name, "Test Rename Shim Title")
         self.assertTrue(frappe.db.exists("HD Team", "Test Rename Shim Title"))
+
+
+class TestRenameUsesStoredDocument(FrappeTestCase):
+    """Document.rename checks and renames the stored document."""
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.addCleanup(setattr, Document, "rename", Document.rename)
+        ignore_client_validate_rename()
+        self.agent = make_agent("stored_rename_agent@example.com")
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+        frappe.db.rollback()
+
+    def make_board(self, name, **values):
+        return frappe.get_doc(
+            {
+                "doctype": "Kanban Board",
+                "kanban_board_name": name,
+                "reference_doctype": "ToDo",
+                "field_name": "status",
+                "private": 0,
+                **values,
+            }
+        ).insert()
+
+    def assertCopyRenameRefused(self, stored, new_name):
+        """As the agent, rename a copy of `stored` that names the agent as its
+        owner, as a client may send it; the stored owner is Administrator."""
+        frappe.set_user(self.agent)
+        try:
+            self.assertTrue(frappe.has_permission(stored.doctype, "read", stored.name))
+            self.assertFalse(
+                frappe.has_permission(stored.doctype, "write", stored.name)
+            )
+            copy = frappe.get_doc({**stored.as_dict(), "owner": self.agent})
+            with self.assertRaises(frappe.PermissionError):
+                copy.run_method("rename", name=new_name)
+        finally:
+            frappe.set_user("Administrator")
+
+        self.assertTrue(frappe.db.exists(stored.doctype, stored.name))
+        self.assertFalse(frappe.db.exists(stored.doctype, new_name))
+
+    def test_kanban_board_copy_needs_stored_write(self):
+        board = self.make_board("Test Stored Rename Board")
+        self.assertEqual(board.owner, "Administrator")
+
+        self.assertCopyRenameRefused(board, "Test Stored Rename Board Moved")
+
+    def test_contact_copy_needs_stored_write(self):
+        name = create_contact(
+            "Test Stored Rename Contact",
+            "stored_rename_contact@example.com",
+            user=False,
+        )["contact"]
+        contact = frappe.get_doc("Contact", name)
+        self.assertEqual(contact.owner, "Administrator")
+
+        self.assertCopyRenameRefused(contact, "Test Stored Rename Contact Moved")
+
+    def test_rename_uses_stored_document(self):
+        board = self.make_board("Test Stored Rename Hooked", filters="[]")
+        copy = frappe.get_doc(
+            {**board.as_dict(), "filters": '[["ToDo", "status", "=", "Open"]]'}
+        )
+        seen = []
+
+        def before_rename(doc, old, new, merge=False):
+            seen.append(doc.filters)
+
+        with patch.object(type(board), "before_rename", before_rename, create=True):
+            copy.rename("Test Stored Rename Hooked 2")
+
+        self.assertEqual(seen, ["[]"])
+        self.assertEqual(copy.name, "Test Stored Rename Hooked 2")
+        self.assertEqual(copy.filters, "[]")
+        self.assertFalse(frappe.db.exists("Kanban Board", board.name))
+
+    def test_rename_is_not_callable_by_path(self):
+        with self.assertRaises(AttributeError):
+            frappe.get_attr("helpdesk.overrides.document.rename")
+        with self.assertRaises(ImportError):
+            frappe.get_attr("helpdesk.overrides.document._ClientRename.rename")
+        self.assertIn(Document.rename, frappe.whitelisted)
 
 
 class TestValidatedRenameDoc(FrappeTestCase):
