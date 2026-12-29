@@ -1,25 +1,26 @@
 """Always validate a rename a client asks for.
 
 Frappe v15's whitelisted Document.rename passes the caller's validate_rename
-and force on to rename_doc, and run_doc_method checks only read permission
-before calling it. A client could therefore rename a document without
+and force on to rename_doc. A client could therefore rename a document without
 allow_rename, before_rename or the name rules (validate_rename), or rename a
 document whose DocType doesn't allow it (force). Frappe develop drops
 validate_rename (frappe/frappe#44068; version-15 backport frappe/frappe#44076)
-but still forwards force.
+but still forwards force. Since v15.128.0 Document.rename also checks write
+permission on the stored document (run_doc_method checks only read).
 
 The whitelisted frappe.rename_doc also passes a client's force and
 ignore_if_exists on, so a client that can write a document could rename it
 although its DocType doesn't allow renaming, or onto an existing name.
 
-This module backports frappe/frappe#44068, renames the stored document and
-also ignores a client's force and ignore_if_exists: Document.rename is
-replaced in each web process, and frappe.rename_doc only for clients, through
-the override_whitelisted_methods hook (/api/method, cmd and /api/v2/method all
-apply it), because server code calls it with force legitimately. Drop this
-module, its hooks and its tests once the pinned Frappe ignores a client's
-force everywhere (Document.rename and frappe.rename_doc) and a client's
-ignore_if_exists, and Document.rename renames the stored document.
+This module backports frappe/frappe#44068, keeps Frappe's write check, renames
+the stored document and also ignores a client's force and ignore_if_exists:
+Document.rename is replaced in each web process, and frappe.rename_doc only
+for clients, through the override_whitelisted_methods hook (/api/method, cmd
+and /api/v2/method all apply it), because server code calls it with force
+legitimately. Drop this module, its hooks and its tests once the pinned Frappe
+ignores a client's force everywhere (Document.rename and frappe.rename_doc)
+and a client's ignore_if_exists, and Document.rename renames the stored
+document.
 """
 
 import frappe
@@ -45,8 +46,12 @@ class _ClientRename:
         write check, ignores validate_rename and force, and renames the stored
         document. Server code that must force a rename calls _rename or
         frappe.rename_doc.
-        A class method, unlike a module function, can't be called by path.
+        A method on a class, unlike a module function, can't be called by path.
+        Only a non-empty string or integer name loads one stored document.
         """
+        name_ok = isinstance(self.name, str | int) and not isinstance(self.name, bool)
+        if not (name_ok and self.name):
+            raise frappe.PermissionError
         if not self.flags.ignore_permissions:
             frappe.has_permission(self.doctype, "write", self.name, throw=True)
         stored = frappe.get_doc(self.doctype, self.name)

@@ -172,15 +172,16 @@ class TestRenameUsesStoredDocument(FrappeTestCase):
         copy = frappe.get_doc(
             {**board.as_dict(), "filters": '[["ToDo", "status", "=", "Open"]]'}
         )
+        copy.flags.from_caller = True
         seen = []
 
         def before_rename(doc, old, new, merge=False):
-            seen.append(doc.filters)
+            seen.append((doc.filters, doc.flags.from_caller))
 
         with patch.object(type(board), "before_rename", before_rename, create=True):
             copy.rename("Test Stored Rename Hooked 2")
 
-        self.assertEqual(seen, ["[]"])
+        self.assertEqual(seen, [("[]", True)])
         self.assertEqual(copy.name, "Test Stored Rename Hooked 2")
         self.assertEqual(copy.filters, "[]")
         self.assertFalse(frappe.db.exists("Kanban Board", board.name))
