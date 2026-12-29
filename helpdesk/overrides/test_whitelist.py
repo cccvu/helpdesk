@@ -126,7 +126,7 @@ REVIEWED = frozenset(
         "helpdesk.helpdesk.report.ticket_search_analysis.ticket_search_analysis.search",
         "helpdesk.integrations.erpnext.api.get_sync_info",
         "helpdesk.integrations.erpnext.api.sync_hd_erpnext_customers",
-        "helpdesk.overrides.document.rename",
+        "helpdesk.overrides.document._ClientRename.rename",
         "helpdesk.overrides.document.rename_doc",
         "helpdesk.overrides.file.HelpdeskFile.optimize_file",
         "helpdesk.overrides.file.zip_files",
