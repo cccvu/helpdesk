@@ -1,12 +1,12 @@
 """Always validate a rename a client asks for.
 
-Frappe v15's whitelisted Document.rename passes the caller's validate_rename
-and force on to rename_doc. A client could therefore rename a document without
-allow_rename, before_rename or the name rules (validate_rename), or rename a
-document whose DocType doesn't allow it (force). Frappe develop drops
-validate_rename (frappe/frappe#44068; version-15 backport frappe/frappe#44076)
-but still forwards force. Since v15.128.0 Document.rename also checks write
-permission on the stored document (run_doc_method checks only read).
+Frappe v15's whitelisted Document.rename passes the caller's force on to
+rename_doc, and before the backport of frappe/frappe#44068
+(frappe/frappe#44076) it passed validate_rename too. A client could therefore
+rename a document whose DocType doesn't allow it (force), or rename it without
+allow_rename, before_rename or the name rules (validate_rename). Since v15.128.0
+Document.rename also checks write permission on the stored document
+(run_doc_method checks only read).
 
 The whitelisted frappe.rename_doc also passes a client's force and
 ignore_if_exists on, so a client that can write a document could rename it
