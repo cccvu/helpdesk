@@ -228,6 +228,19 @@ def own_rows() -> dict:
     return {"user": user, "owner": user}
 
 
+def reload_stored(doc: Document) -> None:
+    """Replace `doc`'s fields with its stored record's, refusing a copy that names none.
+
+    run_doc_method can build the document from the request, so a whitelisted
+    method that reads or saves its fields calls this first.
+    """
+    name = doc.name
+    named = isinstance(name, str | int) and not isinstance(name, bool) and name != ""
+    if not named or doc.is_new():
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    doc.reload()
+
+
 def is_agent_manager(user: str | None = None) -> bool:
     """
     Check whether `user` may manage other agents
