@@ -37,10 +37,7 @@ def _bound(extract):
 
 
 def bound_comment_images():
-    """Bound the scan frappe.desk.form.utils imported, once per process.
-
-    Runs as a before_request hook: jobs never dispatch a client's cmd.
-    """
+    """Bound the scan frappe.desk.form.utils imported, once per process."""
     import frappe.desk.form.utils as form_utils
 
     # Read the name directly, so a Frappe version without it fails loudly.

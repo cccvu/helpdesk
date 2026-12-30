@@ -16,6 +16,11 @@ from helpdesk.test_utils import make_data_uri_image_html
 INSTALLER = "helpdesk.overrides.comment_images.bound_comment_images"
 
 
+def image_scans(spy) -> list:
+    """The spy's re.sub calls that are the data-URI image scan."""
+    return [c for c in spy.sub.call_args_list if "data:" in c.args[0]]
+
+
 class TestBoundCommentImages(FrappeTestCase):
     """Comment content past the limit is refused before Frappe's data-URI
     image scan runs; content at the limit still has its images extracted."""
@@ -97,7 +102,7 @@ class TestBoundCommentImages(FrappeTestCase):
             comment = self.add_comment(
                 make_data_uri_image_html(MAX_COMMENT_HTML_LENGTH)
             )
-        spy.sub.assert_called_once()
+        self.assertEqual(len(image_scans(spy)), 1)
         self.assert_images_extracted(
             frappe.db.get_value("Comment", comment.name, "content")
         )
@@ -121,7 +126,23 @@ class TestBoundCommentImages(FrappeTestCase):
             form_utils.update_comment(
                 comment.name, make_data_uri_image_html(MAX_COMMENT_HTML_LENGTH)
             )
-        spy.sub.assert_called_once()
+        self.assertEqual(len(image_scans(spy)), 1)
         self.assert_images_extracted(
             frappe.db.get_value("Comment", comment.name, "content")
         )
+
+    def test_refusal_names_the_limit_without_the_content(self):
+        sentinel = "comment-sentinel-7f3a"
+        content = sentinel * (MAX_COMMENT_HTML_LENGTH // len(sentinel) + 1)
+        with self.assertRaises(CommentTooLongError) as raised:
+            self.add_comment(content)
+        message = str(raised.exception)
+        self.assertNotIn(sentinel, message)
+        self.assertIn(f"{MAX_COMMENT_HTML_LENGTH:,}", message)
+        self.assertIn(f"{len(content):,}", message)
+
+    def test_content_that_is_not_a_string_passes_through(self):
+        extract = form_utils.extract_images_from_html
+        self.assertIsNone(extract(self.todo, None, is_private=True))
+        long_bytes = b"x" * (MAX_COMMENT_HTML_LENGTH + 1)
+        self.assertIs(extract(self.todo, long_bytes, is_private=True), long_bytes)
