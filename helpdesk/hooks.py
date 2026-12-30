@@ -225,6 +225,8 @@ ignore_links_on_delete = [
 before_request = [
     "helpdesk.overrides.document.ignore_client_validate_rename",
     "helpdesk.overrides.document_update.refuse_identity_changes",
+    # Request-only: a client's cmd reaches the comment endpoints, never a job.
+    "helpdesk.overrides.comment_images.bound_comment_images",
 ]
 before_job = ["helpdesk.overrides.document_update.refuse_identity_changes"]
 override_whitelisted_methods = {

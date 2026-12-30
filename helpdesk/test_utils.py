@@ -1,9 +1,12 @@
+import base64
+import io
 from contextlib import contextmanager
 from datetime import datetime
 
 import frappe
 from frappe.core.doctype.communication.test_communication import create_email_account
 from frappe.utils import add_to_date, getdate
+from PIL import Image
 
 from helpdesk.api.settings.field_dependency import create_update_field_dependency
 from helpdesk.consts import DEFAULT_SLA
@@ -1009,6 +1012,17 @@ def make_mention_html(agent: str | None, label: str = "Agent") -> str:
         f'<span class="mention" data-type="mention"{data_id} '
         f'data-label="{label}">@{label}</span>'
     )
+
+
+def make_data_uri_image_html(length: int) -> str:
+    """HTML of exactly `length` characters holding one 1x1 PNG as a data-URI
+    image, padded with text after it."""
+    png = io.BytesIO()
+    Image.new("RGB", (1, 1), "white").save(png, format="PNG")
+    uri = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+    head = f'<p><img src="{uri}"></p><p>'
+    tail = "</p>"
+    return head + "a" * (length - len(head) - len(tail)) + tail
 
 
 def rename_doc_as(user: str, doctype: str, old_name: str, new_name: str):
