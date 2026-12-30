@@ -231,6 +231,62 @@ GUEST = frozenset(
 )
 
 
+# Frappe's default for a whitelisted function, sorted.
+ALL_METHODS = ("DELETE", "GET", "POST", "PUT")
+GET, POST, PUT, POST_PUT = ("GET",), ("POST",), ("PUT",), ("POST", "PUT")
+
+# The HTTP methods of every path, here and in TEST_MODULE_PATHS, that does not
+# allow ALL_METHODS. Update only after reviewing what each allowed method does.
+METHODS = {
+    "helpdesk.api.contact.edit_contact": POST,
+    "helpdesk.api.contact.get_contact_info": GET,
+    "helpdesk.api.contact.invite_by_email": POST,
+    "helpdesk.api.contact.search_contacts": GET,
+    "helpdesk.api.customer_portal_notice.dismiss_notice": POST,
+    "helpdesk.api.customer_portal_notice.restore_ticket_access": POST,
+    "helpdesk.api.general.get_translations": GET,
+    "helpdesk.api.onboarding.mark_persona_captured": POST,
+    "helpdesk.api.saved_replies.apply_saved_reply_actions": POST,
+    "helpdesk.api.settings.email_notifications.get_data": GET,
+    "helpdesk.api.settings.email_notifications.update_acknowledgement": PUT,
+    "helpdesk.api.settings.email_notifications.update_reply_to_agents": PUT,
+    "helpdesk.api.settings.email_notifications.update_reply_via_agent": PUT,
+    "helpdesk.api.settings.email_notifications.update_share_feedback": PUT,
+    "helpdesk.api.test_email_notifications.update_acknowledgement": PUT,
+    "helpdesk.api.test_email_notifications.update_reply_to_agents": PUT,
+    "helpdesk.api.test_email_notifications.update_reply_via_agent": PUT,
+    "helpdesk.api.test_email_notifications.update_share_feedback": PUT,
+    "helpdesk.api.test_onboarding.mark_persona_captured": POST,
+    "helpdesk.extends.test_workspace.savedocs": POST_PUT,
+    "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.client_insert": POST_PUT,
+    "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.client_rename_doc": POST_PUT,
+    "helpdesk.helpdesk.doctype.hd_agent.test_hd_agent.client_set_value": POST_PUT,
+    "helpdesk.helpdesk.doctype.hd_customer.hd_customer.invite_by_email": POST,
+    "helpdesk.helpdesk.doctype.hd_email_feedback.test_hd_email_feedback.accept": POST_PUT,
+    "helpdesk.helpdesk.doctype.hd_form_script.test_hd_form_script.client_set_value": POST_PUT,
+    "helpdesk.helpdesk.doctype.hd_saved_reply.test_hd_saved_reply_actions.apply_saved_reply_actions": POST,
+    "helpdesk.overrides.document.rename_doc": POST_PUT,
+    "helpdesk.search.build_index": POST,
+    "helpdesk.test_search.build_index": POST,
+    "helpdesk.www.helpdesk.index.get_context_for_dev": POST,
+}
+
+# The paths whose Guest input Frappe leaves unsanitized (xss_safe).
+XSS_SAFE = frozenset()
+
+
+def class_members(cls):
+    """The class's own members, with static and class methods unwrapped to the
+    function that frappe.whitelist records."""
+    return [
+        (
+            name,
+            value.__func__ if isinstance(value, (staticmethod, classmethod)) else value,
+        )
+        for name, value in vars(cls).items()
+    ]
+
+
 class TestOverridesBindNoWhitelistedFunction(FrappeTestCase):
     """Frappe allows a whitelisted function under any module path it is bound
     to, so an override module that binds the function it wraps at module level
@@ -251,10 +307,31 @@ class TestOverridesBindNoWhitelistedFunction(FrappeTestCase):
         self.assertEqual(bound, [])
 
 
+class TestClassMembers(FrappeTestCase):
+    def test_static_and_class_methods_are_unwrapped(self):
+        class Sample:
+            def plain(self):
+                pass
+
+            @staticmethod
+            def static():
+                pass
+
+            @classmethod
+            def of_class(cls):
+                pass
+
+        members = dict(class_members(Sample))
+        self.assertIs(members["plain"], Sample.plain)
+        self.assertIs(members["static"], Sample.static)
+        self.assertIs(members["of_class"], Sample.of_class.__func__)
+
+
 class TestEveryWhitelistedPathIsReviewed(FrappeTestCase):
     def test_whitelisted_paths_match_the_reviewed_lists(self):
         root = Path(helpdesk.__file__).parent
-        found, in_tests, guest = set(), set(), set()
+        found, in_tests, guest, xss_safe = set(), set(), set(), set()
+        methods = {}
         # Files, not pkgutil: api/settings has no __init__.py. Every module, as
         # one may import an endpoint without ever saying "whitelist".
         for path in root.rglob("*.py"):
@@ -274,7 +351,7 @@ class TestEveryWhitelistedPathIsReviewed(FrappeTestCase):
                 elif inspect.isclass(value) and value.__module__ == name:
                     functions += [
                         (f"{name}.{attr}.{method}", fn)
-                        for method, fn in vars(value).items()
+                        for method, fn in class_members(value)
                         if inspect.isfunction(fn)
                     ]
             for endpoint, fn in functions:
@@ -282,16 +359,25 @@ class TestEveryWhitelistedPathIsReviewed(FrappeTestCase):
                     (in_tests if is_test else found).add(endpoint)
                     if fn in frappe.guest_methods:
                         guest.add(endpoint)
+                    if fn in frappe.xss_safe_methods:
+                        xss_safe.add(endpoint)
+                    allowed = frappe.allowed_http_methods_for_whitelisted_func[fn]
+                    allowed = tuple(sorted({m.upper() for m in allowed}))
+                    if allowed != ALL_METHODS:
+                        methods[endpoint] = allowed
         for label, actual, reviewed in (
             ("REVIEWED", found, REVIEWED),
             ("TEST_MODULE_PATHS", in_tests, TEST_MODULE_PATHS),
             ("GUEST", guest, GUEST),
+            ("XSS_SAFE", xss_safe, XSS_SAFE),
+            ("METHODS", set(methods.items()), set(METHODS.items())),
         ):
             new = "".join(f"\n  {p}" for p in sorted(actual - reviewed))
             stale = "".join(f"\n  {p}" for p in sorted(reviewed - actual))
             self.assertTrue(
                 actual == reviewed,
-                f"The whitelisted endpoints differ from {label}. Check the "
-                "permission checks of each new one before adding it, and drop "
-                f"each stale one.\nNew, unreviewed:{new}\nStale:{stale}",
+                f"The whitelisted endpoints differ from {label}. Review the "
+                "permission checks and HTTP methods of each new or changed one, "
+                f"then update {label} and drop each stale entry."
+                f"\nNew, unreviewed:{new}\nStale:{stale}",
             )
