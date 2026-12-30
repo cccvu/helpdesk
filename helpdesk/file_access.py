@@ -1,4 +1,5 @@
 import posixpath
+import re
 from html import unescape
 from urllib.parse import unquote, urlsplit
 
@@ -6,9 +7,32 @@ import frappe
 from bs4 import BeautifulSoup
 from frappe.email.email_body import EMBED_PATTERN
 
-# Elements, and their attributes, a browser loads media from when it shows HTML
-MEDIA_TAGS = ("img", "video", "source")
-MEDIA_URL_ATTRIBUTES = ("src", "srcset", "poster")
+# Attributes an element loads a file from when a browser shows it
+FILE_URL_ATTRIBUTES = (
+    "src",
+    "srcset",
+    "poster",
+    "href",
+    "xlink:href",
+    "data",
+    "background",
+)
+# Links: a reader opens their file by choice, and signs in to see a private one
+LINK_TAGS = ("a", "area")
+# A CSS escape: a backslash, then 1 to 6 hex digits and one optional space, or
+# any one character. Anchored at the backslash, each match reads 8 at most.
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))", re.S)
+# Read left to right, a CSS comment, escape or string (group 1 or 2), each to
+# its end or the text's. A match can't fail once started, and inside a string
+# a character and an escape start differently, so nothing is read twice.
+CSS_TOKEN = re.compile(
+    r"""/\*.*?(?:\*/|\Z)|\\.|"([^"\\]*(?:\\.[^"\\]*)*)"?|'([^'\\]*(?:\\.[^'\\]*)*)'?""",
+    re.S,
+)
+# What follows a "(" up to the next parenthesis: an unquoted url(), whatever
+# the function's name is spelled as. Escapes are skipped whole; a match can't
+# fail once started and ends where the next one may start.
+CSS_PARENTHESIZED = re.compile(r"\(([^()\\]*(?:\\.[^()\\]*)*)", re.S)
 # Characters browsers drop anywhere in a URL: tab, line feed, carriage return
 URL_DROPPED = {9: None, 10: None, 13: None}
 
@@ -65,43 +89,104 @@ def disarm_embeds(html: str, keep: set[str] | frozenset[str] = frozenset()) -> s
 
 
 def remove_private_media(html: str) -> tuple[str, bool]:
-    """`html` without its img, video and source elements whose src, srcset or
-    poster names a private file, and whether any was removed.
+    """`html` without what would show a private file, and whether any was
+    removed: every element but a link (`a`, `area`) with a URL attribute
+    (FILE_URL_ATTRIBUTES) that names one, every `style` element whose CSS names
+    one, and every `style` attribute that does.
 
     A private file shows only to those who may read it, and a reply's mail
-    embeds it for every recipient. Text that can't name one (no "private",
-    even after decoding) is returned as it is, unparsed; so is text in which
-    no such element is found.
+    embeds it for every recipient. Text that can't name one, with no "private"
+    and no backslash (which may start a CSS escape) even after decoding
+    entities and percent-encoding, is returned as it is, unparsed; so is text
+    in which nothing is found.
     """
-    if not html or "private" not in _url_text(html):
+    if not html:
         return html, False
-    soup = BeautifulSoup(html, "html.parser")
-    private = [
-        tag
-        for tag in soup.find_all(MEDIA_TAGS)
-        if any(
-            _is_private_file_url(url)
-            for attribute in MEDIA_URL_ATTRIBUTES
-            for url in _media_urls(tag.get(attribute), attribute)
-        )
-    ]
-    if not private:
+    text = _url_text(html)
+    if "private" not in text and "\\" not in text:
         return html, False
-    for tag in private:
-        # extract, not decompose: a removed video may hold a removed source
-        tag.extract()
-    return str(soup), True
+    soup = BeautifulSoup(
+        html, "html.parser", on_duplicate_attribute=_keep_private_duplicate
+    )
+    removed = False
+    # a list, made before anything is removed: a removed element's descendants
+    # are still visited, harmlessly
+    for tag in soup.find_all(True):
+        if tag.name not in LINK_TAGS and _loads_private_file(tag):
+            # extract, not decompose: a removed video may hold a removed source
+            tag.extract()
+            removed = True
+        elif _names_private_file("style", tag.get("style")):
+            del tag["style"]
+            removed = True
+    return (str(soup), True) if removed else (html, False)
 
 
-def _media_urls(value, attribute: str) -> list[str]:
+def _keep_private_duplicate(attributes: dict, name: str, value: str) -> None:
+    """A browser reads a repeated attribute's first value; a later one that
+    names a private file is kept instead, so it is found."""
+    if _names_private_file(name, value):
+        attributes[name] = value
+
+
+def _loads_private_file(tag) -> bool:
+    if tag.name == "style":
+        css = "".join(tag.strings)
+        # inside an SVG, a style element's entities are decoded first
+        decoded = unescape(css)
+        if _css_names_private_file(css) or (
+            decoded != css and _css_names_private_file(decoded)
+        ):
+            return True
+    return any(
+        _names_private_file(attribute, tag.get(attribute))
+        for attribute in FILE_URL_ATTRIBUTES
+    )
+
+
+def _names_private_file(attribute: str, value) -> bool:
     if isinstance(value, list):
         value = " ".join(value)
     if not value:
-        return []
-    if attribute != "srcset":
-        return [value]
-    # each comma-separated candidate is a URL, then an optional size
-    return [part.split()[0] for part in value.split(",") if part.split()]
+        return False
+    if attribute == "style":
+        return _css_names_private_file(value)
+    urls = [value]
+    if attribute == "srcset":
+        # each candidate's URL is a run of non-space characters, without the
+        # commas around it
+        urls += [part.strip(",") for part in value.split()]
+    return any(_is_private_file_url(url) for url in urls)
+
+
+def _css_names_private_file(css: str) -> bool:
+    """Whether a URL in `css` (a string, or what a parenthesis holds, as in an
+    unquoted url()) can name a private file. Escapes are decoded first, so
+    "\\70 rivate" counts; the word alone (a font's name) doesn't."""
+    if not css or "private" not in _url_text(_css_unescape(css)):
+        return False
+    values = {
+        string
+        for match in CSS_TOKEN.finditer(css)
+        for string in match.groups()
+        if string is not None
+    }
+    values.update(CSS_PARENTHESIZED.findall(css))
+    return any(_is_private_file_url(_css_unescape(value)) for value in values)
+
+
+def _css_unescape(css: str) -> str:
+    return CSS_ESCAPE.sub(_css_unescaped, css) if "\\" in css else css
+
+
+def _css_unescaped(match: re.Match) -> str:
+    if match.group(2) is not None:
+        return match.group(2)
+    code = int(match.group(1), 16)
+    # as CSS reads them: NUL, surrogates and code points past Unicode are U+FFFD
+    if code == 0 or 0xD800 <= code <= 0xDFFF or code > 0x10FFFF:
+        return "\ufffd"
+    return chr(code)
 
 
 def _is_private_file_url(url: str) -> bool:
@@ -120,7 +205,8 @@ def _is_private_file_url(url: str) -> bool:
 
 def _url_text(html: str) -> str:
     """`html` read as _is_private_file_url reads a URL in it, at least: entities
-    and percent-encoding decoded, dropped characters removed, lower case."""
+    and percent-encoding decoded, dropped characters removed, lower case. CSS
+    escapes aren't decoded; a caller that may meet them looks for a backslash."""
     text = _unquote(unescape(html).translate(URL_DROPPED))
     return text.translate(URL_DROPPED).lower()
 

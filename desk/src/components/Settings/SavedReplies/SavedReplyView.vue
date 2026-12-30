@@ -109,6 +109,7 @@
             ref="content"
             v-model="savedReplyData.message"
             :extensions="[FieldAutocomplete]"
+            :toolbar="savedReplyToolbar"
             :placeholder="
               __(
                 'Hello {{ contact }}, \n\nWe are sorry for the inconvenience, we will get back to you soon. \n\nRegards, \n{{ full_name }}'
@@ -151,7 +152,10 @@
 import CompactEditor from "@/components/CompactEditor.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import DocumentationButton from "@/components/DocumentationButton.vue";
-import { buildEditorExtensions } from "@/components/editor/config";
+import {
+  buildEditorExtensions,
+  savedReplyToolbar,
+} from "@/components/editor/config";
 import { useAuthStore } from "@/stores/auth";
 import { useConfigStore } from "@/stores/config";
 import { __ } from "@/translation";

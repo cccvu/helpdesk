@@ -459,20 +459,34 @@ class TestSavedReplyPlaceholders(FrappeTestCase):
         self.assertTrue(ticket.key)
         self.assertEqual(message, text)
 
-    def render_stored(self, message, **ticket_fields):
+    def render_stored_reply(self, message, title="Stored As Is", **ticket_fields):
         """Render `message` stored as is, as replies saved before HD Saved Reply
-        refused private media were (the save would refuse or sanitize it)."""
-        reply = make_saved_reply_with_message("Stored As Is", "Hello")
+        refused private files were (the save would refuse or sanitize it)."""
+        reply = make_saved_reply_with_message(title, "Hello")
         frappe.db.set_value("HD Saved Reply", reply.name, "message", message)
         ticket = make_ticket(**ticket_fields)
         frappe.set_user(AGENT)
         try:
-            rendered = get_rendered_saved_reply(
+            return get_rendered_saved_reply(
                 ticket_id=ticket.name, saved_reply_id=reply.name
             )
         finally:
             frappe.set_user("Administrator")
-        return rendered["message"]
+
+    def render_stored(self, message, **ticket_fields):
+        return self.render_stored_reply(message, **ticket_fields)["message"]
+
+    def test_rendered_reply_says_whether_private_files_were_dropped(self):
+        dropped = self.render_stored_reply(
+            '<p>Hi</p><audio src="/private/files/clip.mp3"></audio>'
+            '<p style="background:url(/\\70 rivate/files/bg.png)">There</p>'
+        )
+        self.assertEqual(dropped["message"], "<p>Hi</p><p>There</p>")
+        self.assertIs(dropped["removed_media"], True)
+        kept = self.render_stored_reply(
+            '<p>Hi <a href="/private/files/guide.pdf">guide</a></p>', title="Kept"
+        )
+        self.assertIs(kept["removed_media"], False)
 
     def test_private_media_is_dropped_from_older_replies(self):
         message = self.render_stored(

@@ -408,6 +408,13 @@ const savedReplyActionsRef = ref<InstanceType<typeof SavedReplyActions>>();
 
 /** A reply is only replaced when another one is already applied. */
 function applySavedReplies(reply: RenderedSavedReply) {
+  if (reply.removed_media) {
+    toast.warning(
+      __(
+        "Private files in this saved reply were left out: recipients can't see them."
+      )
+    );
+  }
   const staged = savedReplyActionsRef.value?.stagedSummary();
   if (!staged) {
     insertSavedReply(reply);
