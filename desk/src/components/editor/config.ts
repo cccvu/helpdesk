@@ -93,14 +93,6 @@ export const fullToolbar: MenuItem[] = [
 ];
 
 /**
- * The saved-reply editor's toolbar: no image or video, as a reply's mail
- * can't show recipients the private files those upload as.
- */
-export const savedReplyToolbar: MenuItem[] = fullToolbar.filter(
-  (item) => item !== InsertImage && item !== InsertVideo
-);
-
-/**
  * Curated toolbar for the new-ticket / base editor (ports the v0 `fixedMenu`).
  * Kept compact so the toolbar + Discard/Submit fit on one row.
  */

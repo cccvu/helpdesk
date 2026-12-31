@@ -152,10 +152,7 @@
 import CompactEditor from "@/components/CompactEditor.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import DocumentationButton from "@/components/DocumentationButton.vue";
-import {
-  buildEditorExtensions,
-  savedReplyToolbar,
-} from "@/components/editor/config";
+import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
 import { useAuthStore } from "@/stores/auth";
 import { useConfigStore } from "@/stores/config";
 import { __ } from "@/translation";
@@ -171,7 +168,12 @@ import {
   Select,
   toast,
 } from "frappe-ui";
-import { Editor, EditorContent } from "frappe-ui/editor";
+import {
+  Editor,
+  EditorContent,
+  InsertImage,
+  InsertVideo,
+} from "frappe-ui/editor";
 import { storeToRefs } from "pinia";
 import UnsavedBadge from "@/components/UnsavedBadge.vue";
 import { computed, inject, onUnmounted, ref, watch } from "vue";
@@ -186,6 +188,12 @@ import ActionsEditor from "./components/ActionsEditor.vue";
 import { actionNeedsValue, isActionValueEmpty } from "./components/actionTypes";
 import PreviewDialog from "./components/PreviewDialog.vue";
 import { useCanEditSavedReply } from "./useCanEditSavedReply";
+
+// No image or video: a reply's mail can't show recipients the private files those
+// upload as. Built here, not in editor/config.ts, whose chunk loads with every page.
+const savedReplyToolbar = fullToolbar.filter(
+  (item) => item !== InsertImage && item !== InsertVideo
+);
 
 const showConfirmDialog = ref({
   show: false,
