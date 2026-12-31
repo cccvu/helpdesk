@@ -11,7 +11,8 @@ import helpdesk.overrides
 # Every path under which /api/method reaches a module-level whitelisted
 # function of this app, imported names included, and every whitelisted method
 # of a class the app defines (Module.Class.method; run_doc_method reaches it).
-# Add a path only after reviewing the permission checks of what it calls.
+# Add a path only after reviewing the permission checks of what it calls; a
+# class method that reads or saves its fields calls reload_stored first.
 REVIEWED = frozenset(
     {
         "helpdesk.api.agent.sent_invites",
@@ -377,7 +378,8 @@ class TestEveryWhitelistedPathIsReviewed(FrappeTestCase):
             self.assertTrue(
                 actual == reviewed,
                 f"The whitelisted endpoints differ from {label}. Review the "
-                "permission checks and HTTP methods of each new or changed one, "
-                f"then update {label} and drop each stale entry."
+                "permission checks and HTTP methods of each new or changed one "
+                "(a class method that reads or saves its fields calls "
+                f"reload_stored first), then update {label} and drop each stale entry."
                 f"\nNew, unreviewed:{new}\nStale:{stale}",
             )

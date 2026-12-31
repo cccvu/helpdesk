@@ -23,10 +23,12 @@ LINK_TAGS = ("a", "area")
 # any one character. Anchored at the backslash, each match reads 8 at most.
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))", re.S)
 # Read left to right, a CSS comment, escape or string (group 1 or 2), each to
-# its end or the text's. A match can't fail once started, and inside a string
-# a character and an escape start differently, so nothing is read twice.
+# its end or the text's; as in CSS, an unescaped line break ends a string. A
+# match can't fail once started, and inside a string a character and an escape
+# start differently, so nothing is read twice.
 CSS_TOKEN = re.compile(
-    r"""/\*.*?(?:\*/|\Z)|\\.|"([^"\\]*(?:\\.[^"\\]*)*)"?|'([^'\\]*(?:\\.[^'\\]*)*)'?""",
+    r"""/\*.*?(?:\*/|\Z)|\\.|"([^"\\\n\r\f]*(?:\\.[^"\\\n\r\f]*)*)"?"""
+    r"""|'([^'\\\n\r\f]*(?:\\.[^'\\\n\r\f]*)*)'?""",
     re.S,
 )
 # What follows a "(" up to the next parenthesis: an unquoted url(), whatever
@@ -163,7 +165,11 @@ def _css_names_private_file(css: str) -> bool:
     """Whether a URL in `css` (a string, or what a parenthesis holds, as in an
     unquoted url()) can name a private file. Escapes are decoded first, so
     "\\70 rivate" counts; the word alone (a font's name) doesn't."""
-    if not css or "private" not in _url_text(_css_unescape(css)):
+    if not css:
+        return False
+    # as CSS reads it, a CRLF is one line break: an escape can't split it
+    css = css.replace("\r\n", "\n")
+    if "private" not in _url_text(_css_unescape(css)):
         return False
     values = {
         string
@@ -181,7 +187,8 @@ def _css_unescape(css: str) -> str:
 
 def _css_unescaped(match: re.Match) -> str:
     if match.group(2) is not None:
-        return match.group(2)
+        # an escaped line break joins a string's lines
+        return "" if match.group(2) in "\n\r\f" else match.group(2)
     code = int(match.group(1), 16)
     # as CSS reads them: NUL, surrogates and code points past Unicode are U+FFFD
     if code == 0 or 0xD800 <= code <= 0xDFFF or code > 0x10FFFF:

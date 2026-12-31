@@ -691,6 +691,11 @@ class TestRemovePrivateMedia(unittest.TestCase):
             '<style>@import "/private/files/x.css";</style>',
             "<style>@import '/pri\\76 ate/files/x.css';</style>",
             '<style>/* " */ p{background:url(/private/files/x.png)}</style>',
+            # a line break ends a string: what follows it is read anew
+            '<style>@import "x\n"/*"; @import "/private/files/x.css";</style>',
+            # an escaped line break joins a string's lines, a CRLF included
+            '<style>@import "/pri\\\x0cvate/files/x.css";</style>',
+            '<style>@import "/pri\\\r\nvate/files/x.css";</style>',
         ):
             with self.subTest(html=html):
                 self.assertRemoved(f"<p>t</p>{html}", "<p>t</p>")
