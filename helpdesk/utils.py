@@ -232,7 +232,8 @@ def reload_stored(doc: Document) -> None:
     """Replace `doc`'s fields with its stored record's, refusing a copy that names none.
 
     run_doc_method can build the document from the request, so a whitelisted
-    method that reads or saves its fields calls this first. The caller's read
+    method that acts on the stored record calls this first; one that acts on
+    the unsaved form (a form button's) must not. The caller's read
     permission is checked by run_doc_method, on the stored record of this name.
     """
     name = doc.name

@@ -23,12 +23,13 @@ LINK_TAGS = ("a", "area")
 # any one character. Anchored at the backslash, each match reads 8 at most.
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))", re.S)
 # Read left to right, a CSS comment, escape or string (group 1 or 2), each to
-# its end or the text's; as in CSS, an unescaped line break ends a string. A
-# match can't fail once started, and inside a string a character and an escape
-# start differently, so nothing is read twice.
+# its end or the text's; as in CSS, a line break ends a string unless an escape
+# takes it. A match can't fail once started, and inside a string a character
+# and an escape start differently, so nothing is read twice.
 CSS_TOKEN = re.compile(
-    r"""/\*.*?(?:\*/|\Z)|\\.|"([^"\\\n\r\f]*(?:\\.[^"\\\n\r\f]*)*)"?"""
-    r"""|'([^'\\\n\r\f]*(?:\\.[^'\\\n\r\f]*)*)'?""",
+    r"""/\*.*?(?:\*/|\Z)|\\."""
+    r"""|"([^"\\\n\r\f]*(?:\\(?:[0-9a-fA-F]{1,6}[ \t\n\r\f]?|.)[^"\\\n\r\f]*)*)"?"""
+    r"""|'([^'\\\n\r\f]*(?:\\(?:[0-9a-fA-F]{1,6}[ \t\n\r\f]?|.)[^'\\\n\r\f]*)*)'?""",
     re.S,
 )
 # What follows a "(" up to the next parenthesis: an unquoted url(), whatever

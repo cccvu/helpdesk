@@ -696,6 +696,8 @@ class TestRemovePrivateMedia(unittest.TestCase):
             # an escaped line break joins a string's lines, a CRLF included
             '<style>@import "/pri\\\x0cvate/files/x.css";</style>',
             '<style>@import "/pri\\\r\nvate/files/x.css";</style>',
+            # a hex escape takes the line break after it
+            '<style>@import "/pri\\76\r\nate/files/x.css";</style>',
         ):
             with self.subTest(html=html):
                 self.assertRemoved(f"<p>t</p>{html}", "<p>t</p>")
