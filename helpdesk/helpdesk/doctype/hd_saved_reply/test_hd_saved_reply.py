@@ -734,24 +734,32 @@ class TestHDSavedReply(FrappeTestCase):
             '<img src="/pri\tvate/files/tab.png">',
             '<img src="/pri&#9;vate/files/tab-entity.png">',
             '<img src="/pri&#10;vate/files/newline.png">',
+            # what survives the sanitizer that runs first (object, embed, SVG
+            # images, a repeated attribute and an &#92; escape, now "[bad url]", don't)
+            '<audio src="/private/files/clip.mp3"></audio>',
+            '<table background="/private/files/bg.png"><tr><td>x</td></tr></table>',
+            '<p style="background-image:url(/\\70 rivate/files/bg.png)">x</p>',
+            '<style>@import "/private/files/sheet.css";</style>',
         ):
             with self.subTest(media=media):
                 with self.assertRaises(frappe.ValidationError) as ctx:
                     make_saved_reply("Private Media", f"<p>Hi</p>{media}")
-                self.assertIn("private images or videos", str(ctx.exception))
+                self.assertIn("private files", str(ctx.exception))
 
     def test_private_media_added_to_an_existing_reply_is_refused(self):
         reply = make_saved_reply("Edited Reply", "<p>Hi</p>")
         reply.message = '<p>Hi</p><img src="/private/files/pasted.png">'
         with self.assertRaises(frappe.ValidationError) as ctx:
             reply.save(ignore_permissions=True)
-        self.assertIn("private images or videos", str(ctx.exception))
+        self.assertIn("private files", str(ctx.exception))
         self.assertEqual(self.stored(reply.name).message, "<p>Hi</p>")
 
     def test_public_media_and_links_to_private_files_are_saved(self):
         message = (
             '<p>See <a href="/private/files/guide.pdf">the guide</a></p>'
             '<img src="/files/logo.png">'
+            # an Outlook paste: the word in a font's name, escapes in another
+            "<p style=\"font-family: 'Private Sans', \\5FAE\\8F6F\\96C5\\9ED1\">x</p>"
         )
         reply = make_saved_reply("Public Media", message)
         self.assertIn('src="/files/logo.png"', self.stored(reply.name).message)

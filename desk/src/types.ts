@@ -733,6 +733,8 @@ export interface RenderedSavedReply {
   title: string;
   message: string;
   actions: SavedReplyAction[];
+  /** Whether private files the message showed were left out */
+  removed_media: boolean;
 }
 
 export type APIOptions = DropdownOption[] | string[] | [];

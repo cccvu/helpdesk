@@ -18,7 +18,13 @@ from helpdesk.integrations.erpnext.utils import (
     sync_related_fields,
     validate_rename_conflict,
 )
-from helpdesk.utils import agent_only, get_customers, is_agent, is_agent_manager
+from helpdesk.utils import (
+    agent_only,
+    get_customers,
+    is_agent,
+    is_agent_manager,
+    reload_stored,
+)
 
 CUSTOMER_ROLES = ("HD Customer", "HD Customer Manager")
 
@@ -194,6 +200,7 @@ class HDCustomer(Document):
     @frappe.whitelist()
     @agent_only
     def get_contacts(self):
+        reload_stored(self)
         contact_names = [contact.contact_name for contact in self.contacts]
         details = self.get_contact_details(contact_names)
         ticket_counts = self.get_pending_ticket_counts(contact_names)
@@ -266,6 +273,7 @@ class HDCustomer(Document):
         contact names added directly and the result of the sent invitations.
         """
         self.validate_contact_update_permission(role)
+        reload_stored(self)
         entries = frappe.parse_json(contacts) if isinstance(contacts, str) else contacts
         if not entries:
             frappe.throw(_("No contacts to add"))
@@ -362,6 +370,7 @@ class HDCustomer(Document):
                 _("You do not have permission to access this resource"),
                 frappe.PermissionError,
             )
+        reload_stored(self)
         pending_invites = frappe.db.get_all(
             "User Invitation",
             filters={

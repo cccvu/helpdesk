@@ -56,6 +56,7 @@ from helpdesk.utils import (
     is_agent,
     is_agent_manager,
     publish_event,
+    reload_stored,
 )
 
 from ..hd_notification.utils import clear as clear_notifications
@@ -811,6 +812,7 @@ class HDTicket(Document):
             frappe.throw(
                 _("You are not permitted to reply as an agent"), frappe.PermissionError
             )
+        reload_stored(self)
         skip_email_workflow = self.skip_email_workflow()
         medium = "" if skip_email_workflow else "Email"
         subject = f"Re: {self.subject}"
@@ -946,14 +948,11 @@ class HDTicket(Document):
     def create_communication_via_contact(
         self, message: str, attachments: list[dict] = []
     ):
-        # run_doc_method can build this document from the request and checks read
-        # permission on that copy. The reply saves with ignore_permissions, so check
-        # and work on the stored ticket, never a client-built or unsaved one.
-        if self.is_new():
-            frappe.throw(_("Not permitted"), frappe.PermissionError)
+        # The reply saves with ignore_permissions: check and work on the stored
+        # ticket, never a client-built or unsaved one.
         refuse_ticket_readers()
+        reload_stored(self)
         frappe.has_permission("HD Ticket", "read", self.name, throw=True)
-        self.reload()
         self._create_communication_via_contact(message, attachments)
 
     # flake8: noqa
@@ -1129,6 +1128,7 @@ class HDTicket(Document):
     @frappe.whitelist()
     def mark_seen(self):
         refuse_ticket_readers()
+        reload_stored(self)
         self.add_viewed(
             unique_views=True, force=True
         )  # Document class method, no way to add unique_views via document settings, hence used force and unique_views=True

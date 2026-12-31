@@ -10,7 +10,7 @@ from frappe.core.doctype.file.utils import find_file_by_url
 from frappe.email.email_body import EMBED_PATTERN
 from frappe.tests.utils import FrappeTestCase
 
-from helpdesk.file_access import can_read_file_url, disarm_embeds
+from helpdesk.file_access import can_read_file_url, disarm_embeds, remove_private_media
 from helpdesk.overrides.file import HelpdeskFile
 from helpdesk.test_utils import make_agent, make_private_file, make_ticket
 
@@ -616,3 +616,141 @@ class TestMailSites(unittest.TestCase):
             "A mail path was added or moved: route the new mail path through "
             "disarm_embeds, then update SENDMAIL_SITES.",
         )
+
+
+class TestRemovePrivateMedia(unittest.TestCase):
+    def assertRemoved(self, html, expected):
+        self.assertEqual(remove_private_media(html), (expected, True))
+
+    def assertKept(self, html):
+        self.assertEqual(remove_private_media(html), (html, False))
+
+    def test_any_element_loading_a_private_file_is_removed(self):
+        for html in (
+            '<audio src="/private/files/a.mp3"></audio>',
+            '<embed src="/private/files/e.pdf">',
+            '<object data="/private/files/o.pdf"></object>',
+            '<input type="image" src="/private/files/i.png">',
+            '<iframe src="/private/files/f.html"></iframe>',
+            '<link rel="stylesheet" href="/private/files/s.css">',
+            '<table background="/private/files/bg.png"><tr><td>x</td></tr></table>',
+            '<img srcset="/files/a.png 1x, /private/q,/../files/b.png 2x">',
+            # a browser reads the first value; the parser would keep the last
+            '<img src="/private/files/first.png" src="/files/second.png">',
+            '<img src="/files/first.png" src="/private/files/second.png">',
+        ):
+            with self.subTest(html=html):
+                self.assertRemoved(f"<p>Hi</p>{html}", "<p>Hi</p>")
+        for html in (
+            '<svg><image href="/private/files/s.png"></image></svg>',
+            '<svg><use xlink:href="/private/files/s.svg#x"></use></svg>',
+            '<SVG><IMAGE XLINK:HREF="/private/files/s.png"/></SVG>',
+        ):
+            with self.subTest(html=html):
+                self.assertRemoved(html, "<svg></svg>")
+        self.assertRemoved(
+            '<video><track src="/private/files/t.vtt"></video>', "<video></video>"
+        )
+
+    def test_links_to_private_files_are_kept(self):
+        self.assertKept('<p><a href="/private/files/guide.pdf">guide</a></p>')
+        self.assertKept('<map><area href="/private/files/guide.pdf"></map>')
+        self.assertKept('<svg><a xlink:href="/private/files/guide.pdf">g</a></svg>')
+
+    def test_css_naming_a_private_file_is_removed(self):
+        for css in (
+            "background:url(/private/files/x.png)",
+            "background:URL( /private/./files/x.png )",
+            "background:url(/\\70 rivate/files/x.png)",
+            "background:url(/\\000070rivate/files/x.png)",
+            "background:\\75 rl(/\\70\\72 ivate/files/x.png)",
+            "background:url(/private/x\\)/../files/y.png)",
+            "background:url('/\\70 rivate/files/x.png')",
+            "background:image-set('/private/files/a.png' 1x)",
+            "background:url(/%70rivate/files/x.png)",
+            "background:url(\\2f private/files/x.png)",
+            "background:url(/private/files/x.png",
+        ):
+            with self.subTest(css=css):
+                self.assertRemoved(f'<p style="{css}">t</p>', "<p>t</p>")
+                self.assertRemoved(f"<p>t</p><style>p{{{css}}}</style>", "<p>t</p>")
+        self.assertRemoved(
+            '<p style="background:url(&quot;/private/files/x.png&quot;)">t</p>',
+            "<p>t</p>",
+        )
+        # in the attribute, an entity is decoded before the CSS escape
+        self.assertRemoved(
+            '<p style="background:url(/&#92;70 rivate/files/x.png)">t</p>',
+            "<p>t</p>",
+        )
+        self.assertRemoved(
+            '<a href="/files/a" style="background:url(/private/files/x.png)">l</a>',
+            '<a href="/files/a">l</a>',
+        )
+        for html in (
+            '<style>@import "/private/files/x.css";</style>',
+            "<style>@import '/pri\\76 ate/files/x.css';</style>",
+            '<style>/* " */ p{background:url(/private/files/x.png)}</style>',
+            # a line break ends a string: what follows it is read anew
+            '<style>@import "x\n"/*"; @import "/private/files/x.css";</style>',
+            # an escaped line break joins a string's lines, a CRLF included
+            '<style>@import "/pri\\\x0cvate/files/x.css";</style>',
+            '<style>@import "/pri\\\r\nvate/files/x.css";</style>',
+            # a hex escape takes the line break after it
+            '<style>@import "/pri\\76\r\nate/files/x.css";</style>',
+        ):
+            with self.subTest(html=html):
+                self.assertRemoved(f"<p>t</p>{html}", "<p>t</p>")
+        # an SVG's style element decodes entities
+        self.assertRemoved(
+            "<svg><style>@import &quot;/private/files/x.css&quot;</style></svg>",
+            "<svg></svg>",
+        )
+
+    def test_css_that_only_says_private_is_kept(self):
+        for html in (
+            # an Outlook paste: the word in a font's name, escapes in another
+            "<p style=\"font-family:'Private Sans', \\5FAE\\8F6F\\96C5\\9ED1\">t</p>",
+            '<style>p{font-family:"Private Sans"}</style><p>private</p>',
+            '<p style="background:url(/files/private.png)">t</p>',
+            "<p>see /private/files/x.pdf (or \\ this)</p>",
+        ):
+            with self.subTest(html=html):
+                self.assertKept(html)
+
+    def test_public_files_are_kept(self):
+        self.assertKept(
+            '<img src="/files/logo.png" srcset="/files/logo@2x.png 2x">'
+            '<video poster="/files/f.png"><source src="/files/v.mp4"></video>'
+            '<table background="/files/bg.png"></table>'
+        )
+        self.assertEqual(remove_private_media(""), ("", False))
+
+    def test_text_that_cant_name_a_private_file_is_not_parsed(self):
+        with patch("helpdesk.file_access.BeautifulSoup") as soup:
+            self.assertKept('<img src="/files/a.png"><p style="color:red">x</p>')
+        soup.assert_not_called()
+        # a backslash may start a CSS escape, which spells "private" unseen
+        html = '<p style="background:url(/\\70 rivate/files/x.png)">t</p>'
+        self.assertNotIn("private", html)
+        self.assertRemoved(html, "<p>t</p>")
+
+    def test_css_is_read_in_linear_time(self):
+        # quadratic scans of these take minutes; each stays far under a second
+        for css in (
+            "\\" * 400_000,
+            "url(" * 200_000,
+            "(" * 400_000,
+            "'" * 400_000,
+            "/*" * 200_000,
+            "\\70 " * 100_000,
+            "".join(f"url({i})" for i in range(100_000)),
+        ):
+            for html in (
+                f"<style>{css}private</style>",
+                f'<p style="{css}private">t</p>',
+            ):
+                with self.subTest(html=html[:12]):
+                    started = time.monotonic()
+                    remove_private_media(html)
+                    self.assertLess(time.monotonic() - started, 1)

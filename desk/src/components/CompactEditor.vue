@@ -38,7 +38,7 @@
             </FileUploader>
             <div class="h-4 w-[2px] border-s ms-1" />
           </div>
-          <EditorFixedMenu :items="fullToolbar" />
+          <EditorFixedMenu :items="toolbar" />
         </div>
         <EditorContent :class="editorClass" />
       </template>
@@ -68,6 +68,7 @@ import {
   EditorBubbleMenu,
   EditorContent,
   EditorFixedMenu,
+  type MenuItem,
 } from "frappe-ui/editor";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 
@@ -83,6 +84,7 @@ const props = withDefaults(
     type?: "Saved Reply" | "Email";
     showAttachments?: boolean;
     uploadFn?: UploadFunction;
+    toolbar?: MenuItem[];
   }>(),
   {
     placeholder: "",
@@ -92,6 +94,7 @@ const props = withDefaults(
     showSignature: false,
     type: "Saved Reply",
     showAttachments: false,
+    toolbar: () => fullToolbar,
   }
 );
 

@@ -58,15 +58,16 @@ class HDSavedReply(Document):
         self.validate_message_media()
 
     def validate_message_media(self):
-        """Refuse a private image or video in the message: it shows only to
-        those who may read the file, and a reply's mail embeds it for everyone."""
+        """Refuse a private file the message would show (an image, a video,
+        a CSS background and the like; a link is fine): it shows only to those
+        who may read the file, and a reply's mail embeds it for everyone."""
         if not (self.is_new() or self.has_value_changed("message")):
             return
         _message, removed = remove_private_media(self.message)
         if removed:
             frappe.throw(
                 _(
-                    "Saved replies can't include private images or videos: recipients can't see them. Remove them before saving."
+                    "Saved replies can't show private files, such as pasted images: recipients can't see them. Remove them before saving."
                 )
             )
 
