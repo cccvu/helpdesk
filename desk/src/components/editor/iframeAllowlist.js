@@ -8,6 +8,12 @@ export const YOUTUBE_EMBEDS = [
 // outside the allowed prefix, so any of them rejects the URL.
 const ENCODED_PATH_TRICK = /%(?:2f|5c|2e)/i;
 
+// Browsers resolve an iframe src against the page, so "https:host/x" or
+// "//host/x" is same-origin there: parse against a base that matches no prefix.
+const RELATIVE_BASE = "https://relative.invalid/";
+const ABSOLUTE_HTTPS = /^https:\/\//i;
+const ABSOLUTE_HTTP_OR_HTTPS = /^https?:\/\//i;
+
 /**
  * True when `src` is an absolute https URL under one of `prefixes` (same host,
  * default port, no credentials, path starting with the prefix's path).
@@ -17,9 +23,10 @@ const ENCODED_PATH_TRICK = /%(?:2f|5c|2e)/i;
  */
 export function isAllowedIframeSrc(src, prefixes) {
   if (typeof src !== "string" || !Array.isArray(prefixes)) return false;
+  if (!ABSOLUTE_HTTPS.test(src.trimStart())) return false;
   let url;
   try {
-    url = new URL(src);
+    url = new URL(src, RELATIVE_BASE);
   } catch {
     return false;
   }
@@ -40,6 +47,43 @@ export function isAllowedIframeSrc(src, prefixes) {
       url.pathname.startsWith(allowed.pathname)
     );
   });
+}
+
+/**
+ * `src` in the form `prefixes` allow: as is when allowed, else an http or a bare
+ * or "m." host alias of an allowed "www." host rewritten to https and "www.".
+ * Null when no such form is allowed.
+ * @param {unknown} src
+ * @param {readonly string[]} prefixes
+ * @returns {string | null}
+ */
+export function canonicalIframeSrc(src, prefixes) {
+  if (isAllowedIframeSrc(src, prefixes)) return /** @type {string} */ (src);
+  if (typeof src !== "string" || !Array.isArray(prefixes)) return null;
+  if (!ABSOLUTE_HTTP_OR_HTTPS.test(src.trimStart())) return null;
+  let url;
+  try {
+    url = new URL(src, RELATIVE_BASE);
+  } catch {
+    return null;
+  }
+  url.protocol = "https:";
+  const bare = url.hostname.replace(/^m\./, "");
+  const www = `www.${bare}`;
+  if (allowedHostnames(prefixes).has(www)) url.hostname = www;
+  return isAllowedIframeSrc(url.href, prefixes) ? url.href : null;
+}
+
+function allowedHostnames(prefixes) {
+  const hosts = new Set();
+  for (const prefix of prefixes) {
+    try {
+      hosts.add(new URL(prefix).hostname);
+    } catch {
+      // not a URL: contributes no host
+    }
+  }
+  return hosts;
 }
 
 /**

@@ -26,11 +26,13 @@ import {
   type CommandMenuItem,
   type RichTextKitOptions,
 } from "frappe-ui/editor";
+import type { Attributes } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { MaybeRefOrGetter } from "vue";
 import { CleanStyles, ComponentUtils, HandleExcelPaste } from "@/tiptap-extensions";
 import {
   allowlistHosts,
+  canonicalIframeSrc,
   isAllowedIframeSrc,
   YOUTUBE_EMBEDS,
 } from "./iframeAllowlist.js";
@@ -45,8 +47,9 @@ export interface MentionItem {
 export type EditorKitOptions = Pick<Partial<RichTextKitOptions>, "image" | "video">;
 
 /**
- * Iframe node that keeps only sources under `srcPrefixes`. frappe-ui's own
- * allowlist is host-only, and embeds outside the page's frame-src render blank.
+ * Iframe node that keeps only sources under `srcPrefixes` (none by default).
+ * frappe-ui's own allowlist is host-only, and embeds outside the page's
+ * frame-src render blank.
  * Built on first use: a top-level call here would pull the editor into the
  * chunk every page loads.
  */
@@ -62,17 +65,30 @@ function definePrefixedIframe() {
       return {
         HTMLAttributes: {},
         ...this.parent?.(),
-        srcPrefixes: YOUTUBE_EMBEDS,
+        srcPrefixes: [],
+      };
+    },
+
+    addAttributes() {
+      const parent = (this.parent?.() ?? {}) as Attributes;
+      const prefixes = this.options.srcPrefixes;
+      // Tiptap's attribute parsers win over the rule's getAttrs: store the src here.
+      return {
+        ...parent,
+        src: {
+          ...parent.src,
+          parseHTML: (element: HTMLElement) =>
+            canonicalIframeSrc(element.getAttribute("src"), prefixes),
+        },
       };
     },
 
     parseHTML() {
       const prefixes = this.options.srcPrefixes;
-      // Check the raw attribute: the node's `src` attribute parser stores it as-is.
       return (this.parent?.() ?? []).map((rule) => ({
         ...rule,
         getAttrs: (element: HTMLElement) => {
-          if (!isAllowedIframeSrc(element.getAttribute("src"), prefixes)) {
+          if (!canonicalIframeSrc(element.getAttribute("src"), prefixes)) {
             return false;
           }
           return rule.getAttrs ? rule.getAttrs(element) : rule.attrs ?? null;
@@ -83,24 +99,30 @@ function definePrefixedIframe() {
     addProseMirrorPlugins() {
       const prefixes = this.options.srcPrefixes;
       const name = this.name;
-      // Commands and JSON content skip parseHTML, so drop what they let in.
+      // Commands and JSON content skip parseHTML; frappe-ui checks only the
+      // host, so move its aliases to the allowed form and drop the rest.
       const guard = new Plugin({
         key: new PluginKey("iframeSrcPrefixes"),
         appendTransaction(transactions, _oldState, state) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
-          const rejected: number[] = [];
+          const fixes: { pos: number; src: string | null }[] = [];
           state.doc.descendants((node, pos) => {
             if (node.type.name === name) {
-              if (!isAllowedIframeSrc(node.attrs.src, prefixes)) rejected.push(pos);
+              if (!isAllowedIframeSrc(node.attrs.src, prefixes)) {
+                const src = canonicalIframeSrc(node.attrs.src, prefixes);
+                fixes.push({ pos, src });
+              }
               return false;
             }
             return !node.isTextblock;
           });
-          if (!rejected.length) return null;
+          if (!fixes.length) return null;
           const tr = state.tr;
-          for (const pos of rejected.reverse()) {
+          for (const { pos, src } of fixes.reverse()) {
             const node = tr.doc.nodeAt(pos);
-            if (node) tr.delete(pos, pos + node.nodeSize);
+            if (!node) continue;
+            if (src) tr.setNodeMarkup(pos, undefined, { ...node.attrs, src });
+            else tr.delete(pos, pos + node.nodeSize);
           }
           return tr;
         },
