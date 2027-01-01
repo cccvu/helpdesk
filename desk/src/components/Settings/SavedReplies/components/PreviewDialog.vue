@@ -7,6 +7,7 @@
       () => {
         dialogModel.ticketId = '';
         dialogModel.preview = null;
+        removedMedia = false;
       }
     "
   >
@@ -43,6 +44,17 @@
               <LoadingIndicator class="size-4" />
             </div>
           </div>
+          <p
+            v-if="removedMedia"
+            role="status"
+            class="text-p-sm text-ink-gray-6"
+          >
+            {{
+              __(
+                "Private files in this saved reply were left out: recipients can't see them."
+              )
+            }}
+          </p>
         </div>
       </div>
     </template>
@@ -63,7 +75,7 @@ import {
   toast,
 } from "frappe-ui";
 import { Editor, EditorContent } from "frappe-ui/editor";
-import { watch } from "vue";
+import { ref, watch } from "vue";
 const extensions = buildEditorExtensions();
 
 const dialogModel = defineModel<{
@@ -72,11 +84,13 @@ const dialogModel = defineModel<{
   savedReply: string;
   preview: string;
 }>();
+const removedMedia = ref(false);
 
 const getResponsePreviewResource = createResource({
   url: "helpdesk.api.saved_replies.get_rendered_saved_reply",
   onSuccess: (data: RenderedSavedReply) => {
     dialogModel.value.preview = data.message;
+    removedMedia.value = Boolean(data.removed_media);
   },
 });
 
@@ -84,6 +98,7 @@ const getResponsePreview = (ticketId: string) => {
   if (!ticketId) return;
   dialogModel.value.ticketId = ticketId;
   dialogModel.value.preview = null;
+  removedMedia.value = false;
   getResponsePreviewResource.submit({
     ticket_id: ticketId,
     saved_reply_id: dialogModel.value.savedReply,

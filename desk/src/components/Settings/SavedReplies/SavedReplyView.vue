@@ -108,7 +108,8 @@
             v-if="canEdit"
             ref="content"
             v-model="savedReplyData.message"
-            :extensions="[FieldAutocomplete]"
+            :extensions="[...savedReplyExtensions, FieldAutocomplete]"
+            :kit="savedReplyKit"
             :toolbar="savedReplyToolbar"
             :placeholder="
               __(
@@ -187,10 +188,10 @@ import { disableSettingModalOutsideClick } from "../settingsModal";
 import ActionsEditor from "./components/ActionsEditor.vue";
 import { actionNeedsValue, isActionValueEmpty } from "./components/actionTypes";
 import PreviewDialog from "./components/PreviewDialog.vue";
+import { savedReplyExtensions, savedReplyKit } from "./savedReplyEditor";
 import { useCanEditSavedReply } from "./useCanEditSavedReply";
 
-// No image or video: a reply's mail can't show recipients the private files those
-// upload as. Built here, not in editor/config.ts, whose chunk loads with every page.
+// No image or video buttons: the editor can't insert media (savedReplyEditor.ts).
 const savedReplyToolbar = fullToolbar.filter(
   (item) => item !== InsertImage && item !== InsertVideo
 );
