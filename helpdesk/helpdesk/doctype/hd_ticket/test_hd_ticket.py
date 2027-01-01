@@ -568,6 +568,18 @@ class TestHDTicket(FrappeTestCase):
         self.assertEqual(expected_resolution_by, ticket.resolution_by)
 
     def test_response_resolution_holiday(self):
+        self._check_thursday_friday_holidays()
+
+    def test_response_resolution_holiday_new_year_week(self):
+        # Weeks that span New Year, years from today, so a holiday list range
+        # built around today's date fails this test.
+        for now in ("2020-12-31 12:00", "2030-01-01 12:00"):
+            with self.subTest(now=now), self.freeze_time(now):
+                self._check_thursday_friday_holidays()
+            remove_holidays()
+
+    def _check_thursday_friday_holidays(self):
+        self.addCleanup(remove_holidays)
         mock_date = add_to_date(
             get_current_week_monday(hours=0), days=3, hours=15
         )  # Thursday 3:00 PM

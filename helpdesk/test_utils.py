@@ -21,6 +21,8 @@ else:
 
 SLA_PRIORITY_NAME = "SLA Priority"
 TEST_HOLIDAY_LIST_NAME = "Test Holiday List"
+TEST_HOLIDAY_LIST_FROM = "2000-01-01"
+TEST_HOLIDAY_LIST_TO = "2099-12-31"
 
 
 def before_tests():
@@ -110,19 +112,23 @@ def make_new_sla():
 
 
 def make_holiday_list():
-    if not frappe.db.exists("HD Service Holiday List", TEST_HOLIDAY_LIST_NAME):
-        # Start a year back: tests add holidays in the current week, which
-        # can begin in the previous year.
-        from_date = datetime(datetime.today().year - 1, 1, 1).date()
-        to_date = datetime(datetime.today().year + 1, 1, 15).date()
-        frappe.get_doc(
-            {
-                "doctype": "HD Service Holiday List",
-                "holiday_list_name": TEST_HOLIDAY_LIST_NAME,
-                "from_date": from_date,
-                "to_date": to_date,
-            }
-        ).insert()
+    # A fixed range, not one around today: tests add holidays in the current
+    # week, which can span New Year, and a reused site keeps an older list.
+    if frappe.db.exists("HD Service Holiday List", TEST_HOLIDAY_LIST_NAME):
+        frappe.db.set_value(
+            "HD Service Holiday List",
+            TEST_HOLIDAY_LIST_NAME,
+            {"from_date": TEST_HOLIDAY_LIST_FROM, "to_date": TEST_HOLIDAY_LIST_TO},
+        )
+        return
+    frappe.get_doc(
+        {
+            "doctype": "HD Service Holiday List",
+            "holiday_list_name": TEST_HOLIDAY_LIST_NAME,
+            "from_date": TEST_HOLIDAY_LIST_FROM,
+            "to_date": TEST_HOLIDAY_LIST_TO,
+        }
+    ).insert()
 
 
 def make_sla(
