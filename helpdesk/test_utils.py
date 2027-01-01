@@ -111,8 +111,9 @@ def make_new_sla():
 
 def make_holiday_list():
     if not frappe.db.exists("HD Service Holiday List", TEST_HOLIDAY_LIST_NAME):
-        # from_date = first date of current year
-        from_date = datetime(datetime.today().year, 1, 1).date()
+        # Start a year back: tests add holidays in the current week, which
+        # can begin in the previous year.
+        from_date = datetime(datetime.today().year - 1, 1, 1).date()
         to_date = datetime(datetime.today().year + 1, 1, 15).date()
         frappe.get_doc(
             {
