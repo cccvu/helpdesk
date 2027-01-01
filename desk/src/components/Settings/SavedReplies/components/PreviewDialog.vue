@@ -44,16 +44,15 @@
               <LoadingIndicator class="size-4" />
             </div>
           </div>
-          <p
-            v-if="removedMedia"
-            role="status"
-            class="text-p-sm text-ink-gray-6"
-          >
-            {{
-              __(
-                "Private files in this saved reply were left out: recipients can't see them."
-              )
-            }}
+          <!-- Always mounted: a live region added together with its text isn't announced. -->
+          <p role="status" class="text-p-sm text-ink-gray-6">
+            <template v-if="removedMedia">
+              {{
+                __(
+                  "Private files in this saved reply were left out: recipients can't see them."
+                )
+              }}
+            </template>
           </p>
         </div>
       </div>

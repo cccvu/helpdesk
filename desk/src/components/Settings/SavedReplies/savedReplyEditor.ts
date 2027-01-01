@@ -1,13 +1,23 @@
 import { Extension, type RawCommands } from "@tiptap/core";
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { Image, ImageGroup, ImageViewer, Video } from "frappe-ui/editor";
-import type { EditorKitOptions } from "@/components/editor/config";
+import { toast } from "frappe-ui";
+import {
+  Image,
+  ImageGroup,
+  ImageViewer,
+  InsertImage,
+  InsertVideo,
+  Video,
+  type MenuItem,
+} from "frappe-ui/editor";
+import {
+  fullToolbar,
+  type EditorKitOptions,
+} from "@/components/editor/config";
+import { FieldAutocomplete } from "@/tiptap-extensions";
+import { __ } from "@/translation";
 import { clipboardCarriesMedia } from "./clipboardMedia.js";
-
-// A saved reply's mail can't show recipients the private files media uploads
-// as, so its editor inserts none. Stored media still loads and saves.
-export const savedReplyKit: EditorKitOptions = { image: false, video: false };
 
 const MEDIA_NODES = new Set(["image", "video", "imageGroup"]);
 
@@ -98,6 +108,14 @@ function sliceWithoutMedia(slice: Slice): Slice {
   );
 }
 
+function warnNoMedia() {
+  toast.warning(__("Images and videos can't be added to a saved reply."));
+}
+
+function fileTypes(data: DataTransfer): string[] {
+  return Array.from(data.files ?? [], (file) => file.type);
+}
+
 // Above Link's 1000, so it runs before every frappe-ui paste handler that
 // would upload or insert media.
 const NoMediaPaste = Extension.create({
@@ -111,14 +129,16 @@ const NoMediaPaste = Extension.create({
           // Also runs for drops; moving media already in the reply is fine.
           transformPasted: (slice, view) =>
             view.dragging ? slice : sliceWithoutMedia(slice),
+          // Excel's cell picture is let through to HandleExcelPaste, which
+          // inserts no media; safe only while this editor has no upload function.
           handlePaste: (view, event, slice) => {
             const data = event.clipboardData;
             if (!data) return false;
-            const fileTypes = Array.from(data.files ?? [], (file) => file.type);
             const carriesMedia = clipboardCarriesMedia(
               data.getData("text/html"),
               data.getData("text/plain"),
-              fileTypes
+              fileTypes(data),
+              Array.from(data.types ?? [])
             );
             if (!carriesMedia) return false;
             event.preventDefault();
@@ -131,7 +151,22 @@ const NoMediaPaste = Extension.create({
                   .setMeta("uiEvent", "paste")
               );
             }
+            warnNoMedia();
             return true;
+          },
+          handleDOMEvents: {
+            // frappe-ui's MediaDrop swallows media files silently; say why.
+            drop: (view, event) => {
+              const data = event.dataTransfer;
+              if (view.dragging || !data) return false;
+              const carriesMedia = clipboardCarriesMedia(
+                data.getData("text/html"),
+                data.getData("text/plain"),
+                fileTypes(data)
+              );
+              if (carriesMedia) warnNoMedia();
+              return false;
+            },
           },
         },
       }),
@@ -139,11 +174,26 @@ const NoMediaPaste = Extension.create({
   },
 });
 
-/** Extensions for a saved-reply editor built with `kit: savedReplyKit`. */
-export const savedReplyExtensions = [
-  SavedReplyImage,
-  ImageGroup,
-  ImageViewer,
-  SavedReplyVideo,
-  NoMediaPaste,
-];
+/**
+ * The saved-reply editor's kit, extensions and toolbar, passed together. Its
+ * mail can't show recipients the private files media uploads as, so it inserts
+ * none; stored media still loads and saves.
+ */
+export const savedReplyEditor: {
+  kit: EditorKitOptions;
+  extensions: unknown[];
+  toolbar: MenuItem[];
+} = {
+  kit: { image: false, video: false },
+  extensions: [
+    SavedReplyImage,
+    ImageGroup,
+    ImageViewer,
+    SavedReplyVideo,
+    NoMediaPaste,
+    FieldAutocomplete,
+  ],
+  toolbar: fullToolbar.filter(
+    (item) => item !== InsertImage && item !== InsertVideo
+  ),
+};

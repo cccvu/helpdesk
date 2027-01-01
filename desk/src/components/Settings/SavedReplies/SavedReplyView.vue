@@ -108,9 +108,7 @@
             v-if="canEdit"
             ref="content"
             v-model="savedReplyData.message"
-            :extensions="[...savedReplyExtensions, FieldAutocomplete]"
-            :kit="savedReplyKit"
-            :toolbar="savedReplyToolbar"
+            v-bind="savedReplyEditor"
             :placeholder="
               __(
                 'Hello {{ contact }}, \n\nWe are sorry for the inconvenience, we will get back to you soon. \n\nRegards, \n{{ full_name }}'
@@ -153,7 +151,7 @@
 import CompactEditor from "@/components/CompactEditor.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import DocumentationButton from "@/components/DocumentationButton.vue";
-import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
+import { buildEditorExtensions } from "@/components/editor/config";
 import { useAuthStore } from "@/stores/auth";
 import { useConfigStore } from "@/stores/config";
 import { __ } from "@/translation";
@@ -169,32 +167,21 @@ import {
   Select,
   toast,
 } from "frappe-ui";
-import {
-  Editor,
-  EditorContent,
-  InsertImage,
-  InsertVideo,
-} from "frappe-ui/editor";
+import { Editor, EditorContent } from "frappe-ui/editor";
 import { storeToRefs } from "pinia";
 import UnsavedBadge from "@/components/UnsavedBadge.vue";
 import { computed, inject, onUnmounted, ref, watch } from "vue";
 import GlobeIcon from "~icons/lucide/globe";
 import UserIcon from "~icons/lucide/user";
 import UsersIcon from "~icons/lucide/users";
-import { FieldAutocomplete } from "../../../tiptap-extensions";
 import { SavedReply, SavedReplyListResourceSymbol, Team } from "../../../types";
 import SettingsLayoutBase from "../../layouts/SettingsLayoutBase.vue";
 import { disableSettingModalOutsideClick } from "../settingsModal";
 import ActionsEditor from "./components/ActionsEditor.vue";
 import { actionNeedsValue, isActionValueEmpty } from "./components/actionTypes";
 import PreviewDialog from "./components/PreviewDialog.vue";
-import { savedReplyExtensions, savedReplyKit } from "./savedReplyEditor";
+import { savedReplyEditor } from "./savedReplyEditor";
 import { useCanEditSavedReply } from "./useCanEditSavedReply";
-
-// No image or video buttons: the editor can't insert media (savedReplyEditor.ts).
-const savedReplyToolbar = fullToolbar.filter(
-  (item) => item !== InsertImage && item !== InsertVideo
-);
 
 const showConfirmDialog = ref({
   show: false,
