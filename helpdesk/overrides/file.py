@@ -232,7 +232,7 @@ class HelpdeskFile(File):
         file_url matches the stored one; remove when Frappe works on the
         stored record.
         """
-        if not self.name or not frappe.db.exists("File", self.name):
+        if not isinstance(self.name, str) or not frappe.db.exists("File", self.name):
             frappe.throw(_("Not permitted"), frappe.PermissionError)
         stored = frappe.get_doc("File", self.name)
         stored.check_permission("write")

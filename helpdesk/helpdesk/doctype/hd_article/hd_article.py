@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
-from helpdesk.utils import capture_event, is_agent, is_agent_manager
+from helpdesk.utils import capture_event, is_agent, is_agent_manager, reload_stored
 
 
 class HDArticle(Document):
@@ -97,6 +97,7 @@ class HDArticle(Document):
     @frappe.whitelist()
     def set_feedback(self, value: int):
         # 0 empty, 1 like, 2 dislike
+        reload_stored(self)
         user = frappe.session.user
 
         feedback = frappe.db.exists(
