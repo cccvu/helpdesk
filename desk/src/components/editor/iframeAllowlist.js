@@ -8,8 +8,8 @@ export const YOUTUBE_EMBEDS = [
 // outside the allowed prefix, so any of them rejects the URL.
 const ENCODED_PATH_TRICK = /%(?:2f|5c|2e)/i;
 
-// Browsers resolve an iframe src against the page ("https:host/x" and "//host/x"
-// load from its origin): only "https://" counts, parsed against a foreign base.
+// Browsers resolve an iframe src against the page ("https:host/x" is a path on its
+// origin, "//host/x" takes its scheme): only "https://" counts; the base is foreign.
 const RELATIVE_BASE = "https://relative.invalid/";
 const ABSOLUTE_HTTPS = /^https:\/\//i;
 const ABSOLUTE_HTTP_OR_HTTPS = /^https?:\/\//i;
