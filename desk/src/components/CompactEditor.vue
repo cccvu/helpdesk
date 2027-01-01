@@ -58,6 +58,7 @@ import {
   buildEditorExtensions,
   commentToolbar,
   fullToolbar,
+  type EditorKitOptions,
 } from "@/components/editor/config";
 import { AttachmentIcon } from "@/components/icons";
 import { getUserEmailInfo } from "@/composables/useUserEmailInfo";
@@ -85,6 +86,7 @@ const props = withDefaults(
     showAttachments?: boolean;
     uploadFn?: UploadFunction;
     toolbar?: MenuItem[];
+    kit?: EditorKitOptions;
   }>(),
   {
     placeholder: "",
@@ -106,7 +108,10 @@ const attachments = defineModel<UploadedFile[] | null>("attachments", {
 });
 const isUploading = ref(false);
 
-const extensions = buildEditorExtensions({ extra: props.extensions });
+const extensions = buildEditorExtensions({
+  extra: props.extensions,
+  kit: props.kit,
+});
 
 const savedReplyClass = [
   "!prose-sm max-w-full overflow-auto py-1.5 px-3",

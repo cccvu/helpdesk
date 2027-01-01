@@ -787,6 +787,7 @@ class HDTicket(Document):
             frappe.throw(
                 _("You are not permitted to add a comment"), frappe.PermissionError
             )
+        reload_stored(self)
         c = frappe.new_doc("HD Ticket Comment")
         c.commented_by = frappe.session.user
         c.content = content

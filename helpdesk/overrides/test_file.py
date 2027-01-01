@@ -707,6 +707,61 @@ class TestRemovePrivateMedia(unittest.TestCase):
             "<svg></svg>",
         )
 
+    def test_preload_and_refresh_naming_a_private_file_are_removed(self):
+        for html in (
+            '<link rel="preload" as="image" '
+            'imagesrcset="/files/a.png 1x, /private/files/b.png 2x">',
+            '<meta http-equiv="refresh" content="0;url=/private/files/x.pdf">',
+            '<meta http-equiv="refresh" content="0; URL=\'private/files/x.pdf\'">',
+            '<meta http-equiv="refresh" content="5, ../private/./files/x.pdf">',
+            '<meta http-equiv="refresh" content="0 private/files/x.pdf">',
+        ):
+            with self.subTest(html=html):
+                self.assertRemoved(f"<p>Hi</p>{html}", "<p>Hi</p>")
+        self.assertKept(
+            '<link rel="preload" as="image" imagesrcset="/files/private.png 2x">'
+            '<meta http-equiv="refresh" content="0;url=/files/private.pdf">'
+        )
+
+    def test_ping_naming_a_private_file_is_removed(self):
+        # a link may name a private file; its ping loads one unasked
+        self.assertRemoved(
+            '<a href="/private/files/g.pdf" ping="/p /private/files/x">l</a>',
+            '<a href="/private/files/g.pdf">l</a>',
+        )
+        self.assertRemoved(
+            '<map><area href="/files/g.pdf" ping="/private/files/x"></map>',
+            '<map><area href="/files/g.pdf"/></map>',
+        )
+        self.assertKept('<a href="/files/g.pdf" ping="/files/private">l</a>')
+
+    def test_svg_paint_naming_a_private_file_is_removed(self):
+        for attribute in (
+            "fill",
+            "stroke",
+            "clip-path",
+            "mask",
+            "filter",
+            "marker-start",
+            "marker-mid",
+            "marker-end",
+            "cursor",
+        ):
+            with self.subTest(attribute=attribute):
+                self.assertRemoved(
+                    f'<svg><rect {attribute}="url(/private/files/s.svg#a)" '
+                    'width="1"></rect></svg>',
+                    '<svg><rect width="1"></rect></svg>',
+                )
+                self.assertRemoved(
+                    f'<svg><rect {attribute}="url(/\\70 rivate/files/s.svg#a)">'
+                    "</rect></svg>",
+                    "<svg><rect></rect></svg>",
+                )
+                self.assertKept(
+                    f'<svg><rect {attribute}="url(/files/private.svg#a)"></rect></svg>'
+                )
+
     def test_css_that_only_says_private_is_kept(self):
         for html in (
             # an Outlook paste: the word in a font's name, escapes in another
@@ -754,3 +809,15 @@ class TestRemovePrivateMedia(unittest.TestCase):
                     started = time.monotonic()
                     remove_private_media(html)
                     self.assertLess(time.monotonic() - started, 1)
+
+    def test_url_lists_are_read_in_linear_time(self):
+        for html in (
+            '<meta content="{}private">'.format(";url=" * 100_000),
+            '<link imagesrcset="{}private">'.format("a, " * 150_000),
+            '<a ping="{}private">l</a>'.format("/p " * 150_000),
+            '<svg><rect fill="{}private"></rect></svg>'.format("url(" * 100_000),
+        ):
+            with self.subTest(html=html[:12]):
+                started = time.monotonic()
+                remove_private_media(html)
+                self.assertLess(time.monotonic() - started, 1)
