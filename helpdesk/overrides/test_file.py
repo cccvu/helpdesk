@@ -714,6 +714,7 @@ class TestRemovePrivateMedia(unittest.TestCase):
             '<meta http-equiv="refresh" content="0;url=/private/files/x.pdf">',
             '<meta http-equiv="refresh" content="0; URL=\'private/files/x.pdf\'">',
             '<meta http-equiv="refresh" content="5, ../private/./files/x.pdf">',
+            '<meta http-equiv="refresh" content="0 private/files/x.pdf">',
         ):
             with self.subTest(html=html):
                 self.assertRemoved(f"<p>Hi</p>{html}", "<p>Hi</p>")

@@ -54,6 +54,8 @@ CSS_TOKEN = re.compile(
 # the function's name is spelled as. Escapes are skipped whole; a match can't
 # fail once started and ends where the next one may start.
 CSS_PARENTHESIZED = re.compile(r"\(([^()\\]*(?:\\.[^()\\]*)*)", re.S)
+# What may separate a meta refresh's delay, "url=" and URL
+REFRESH_SEPARATORS = str.maketrans(",;=", "   ")
 # Characters browsers drop anywhere in a URL: tab, line feed, carriage return
 URL_DROPPED = {9: None, 10: None, 13: None}
 
@@ -180,10 +182,11 @@ def _names_private_file(attribute: str, value) -> bool:
         # commas around it
         urls += [part.strip(",") for part in value.split()]
     elif attribute == "content":
-        # a refresh's URL follows a ";" or ",", maybe after "url=" and a quote
+        # a refresh's URL follows a ";", "," or space, maybe after "url=" and a
+        # quote
         urls += [
-            part.strip(" \t\n\r\f'\"")
-            for part in value.replace(",", ";").replace("=", ";").split(";")
+            part.strip("'\"")
+            for part in value.translate(REFRESH_SEPARATORS).split()
         ]
     return any(_is_private_file_url(url) for url in urls)
 
