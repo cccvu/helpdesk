@@ -16,7 +16,25 @@ FILE_URL_ATTRIBUTES = (
     "xlink:href",
     "data",
     "background",
+    "imagesrcset",
+    "content",
 )
+# Attributes read as CSS, where url() loads a file: style and SVG presentation
+CSS_URL_ATTRIBUTES = (
+    "style",
+    "fill",
+    "stroke",
+    "clip-path",
+    "mask",
+    "filter",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "cursor",
+)
+# Attributes removed alone when they name a private file: each loads it in the
+# background, ping when a link is followed
+BACKGROUND_URL_ATTRIBUTES = ("ping", *CSS_URL_ATTRIBUTES)
 # Links: a reader opens their file by choice, and signs in to see a private one
 LINK_TAGS = ("a", "area")
 # A CSS escape: a backslash, then 1 to 6 hex digits and one optional space, or
@@ -95,7 +113,7 @@ def remove_private_media(html: str) -> tuple[str, bool]:
     """`html` without what would show a private file, and whether any was
     removed: every element but a link (`a`, `area`) with a URL attribute
     (FILE_URL_ATTRIBUTES) that names one, every `style` element whose CSS names
-    one, and every `style` attribute that does.
+    one, and every attribute in BACKGROUND_URL_ATTRIBUTES that does.
 
     A private file shows only to those who may read it, and a reply's mail
     embeds it for every recipient. Text that can't name one, with no "private"
@@ -119,9 +137,11 @@ def remove_private_media(html: str) -> tuple[str, bool]:
             # extract, not decompose: a removed video may hold a removed source
             tag.extract()
             removed = True
-        elif _names_private_file("style", tag.get("style")):
-            del tag["style"]
-            removed = True
+            continue
+        for attribute in BACKGROUND_URL_ATTRIBUTES:
+            if _names_private_file(attribute, tag.get(attribute)):
+                del tag[attribute]
+                removed = True
     return (str(soup), True) if removed else (html, False)
 
 
@@ -152,13 +172,19 @@ def _names_private_file(attribute: str, value) -> bool:
         value = " ".join(value)
     if not value:
         return False
-    if attribute == "style":
+    if attribute in CSS_URL_ATTRIBUTES:
         return _css_names_private_file(value)
     urls = [value]
-    if attribute == "srcset":
+    if attribute in ("srcset", "imagesrcset", "ping"):
         # each candidate's URL is a run of non-space characters, without the
         # commas around it
         urls += [part.strip(",") for part in value.split()]
+    elif attribute == "content":
+        # a refresh's URL follows a ";" or ",", maybe after "url=" and a quote
+        urls += [
+            part.strip(" \t\n\r\f'\"")
+            for part in value.replace(",", ";").replace("=", ";").split(";")
+        ]
     return any(_is_private_file_url(url) for url in urls)
 
 
