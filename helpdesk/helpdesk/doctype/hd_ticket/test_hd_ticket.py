@@ -182,6 +182,14 @@ def new_error_logs(before: set[str]) -> list[dict]:
     ]
 
 
+def delete_files_added_since(before: set[str]) -> None:
+    """Delete the Files added since `before`, a set of File names, by name: on a
+    reused site earlier runs' Files stay, and ticket names are reused."""
+    for name in frappe.get_all("File", pluck="name"):
+        if name not in before:
+            frappe.delete_doc("File", name, ignore_permissions=True)
+
+
 @contextmanager
 def acknowledgement_on(template: str | None = None):
     """Turn on HD Settings' acknowledgement email with `template` as its
@@ -576,10 +584,10 @@ class TestHDTicket(FrappeTestCase):
         for now in ("2020-12-31 12:00", "2030-01-01 12:00"):
             with self.subTest(now=now), self.freeze_time(now):
                 self._check_thursday_friday_holidays()
+            # tearDown runs once per test, not per case: clear each case's holidays.
             remove_holidays()
 
     def _check_thursday_friday_holidays(self):
-        self.addCleanup(remove_holidays)
         mock_date = add_to_date(
             get_current_week_monday(hours=0), days=3, hours=15
         )  # Thursday 3:00 PM
@@ -707,14 +715,10 @@ class TestHDTicket(FrappeTestCase):
         # total_hold_time should be 1 hour 40 minutes
         # change status to resolved on 13:00 PM on Monday
         # resolution time should be 3 hours 30 minutes
-        add_holiday(
-            getdate(add_to_date(get_current_week_monday(), days=4)),
-            "Test Holiday",
-        )
+        monday = get_current_week_monday(hours=0)
+        add_holiday(getdate(add_to_date(monday, days=4)), "Test Holiday")
         ticket = None
-        date = add_to_date(
-            get_current_week_monday(hours=0), days=3, hours=17, minutes=30
-        )
+        date = add_to_date(monday, days=3, hours=17, minutes=30)
         with self.freeze_time(date):
             ticket = make_ticket(priority="High")
             ticket.reload()
@@ -726,9 +730,7 @@ class TestHDTicket(FrappeTestCase):
             self.assertEqual(ticket.agreement_status, "Paused")
 
         ticket.reload()
-        next_monday_date = add_to_date(
-            get_current_week_monday(hours=0), days=7, hours=12, minutes=30
-        )
+        next_monday_date = add_to_date(monday, days=7, hours=12, minutes=30)
         with self.freeze_time(next_monday_date):
             ticket.status = "Open"
             ticket.save()
@@ -788,16 +790,12 @@ class TestHDTicket(FrappeTestCase):
         but with custom statuses
 
         """
-        add_holiday(
-            getdate(add_to_date(get_current_week_monday(), days=4)),
-            "Test Holiday",
-        )
+        monday = get_current_week_monday(hours=0)
+        add_holiday(getdate(add_to_date(monday, days=4)), "Test Holiday")
         paused_status = make_status(name="On Hold", category="Paused")
         resolved_status = make_status(name="Completed", category="Resolved")
         ticket = None
-        date = add_to_date(
-            get_current_week_monday(hours=0), days=3, hours=17, minutes=30
-        )
+        date = add_to_date(monday, days=3, hours=17, minutes=30)
         with self.freeze_time(date):
             ticket = make_ticket(priority="High")
             ticket.reload()
@@ -810,9 +808,7 @@ class TestHDTicket(FrappeTestCase):
 
         ticket.reload()
 
-        next_monday_date = add_to_date(
-            get_current_week_monday(hours=0), days=7, hours=12, minutes=30
-        )
+        next_monday_date = add_to_date(monday, days=7, hours=12, minutes=30)
         with self.freeze_time(next_monday_date):
             ticket.status = "Open"
             ticket.save()
@@ -1196,8 +1192,8 @@ class TestHDTicket(FrappeTestCase):
             self.assertFalse(ticket.raised_outside_working_hours)
 
     def test_ticket_inside_working_hours_currently_outside(self):
-        inside_working_hour = get_current_week_monday(hours=14)
-        with self.freeze_time(inside_working_hour):
+        monday = get_current_week_monday(hours=0)
+        with self.freeze_time(add_to_date(monday, hours=14)):
             # Ticket created inside working hours
             ticket = make_ticket(priority="High")
             self.assertFalse(ticket.raised_outside_working_hours)
@@ -1205,7 +1201,7 @@ class TestHDTicket(FrappeTestCase):
             self.assertFalse(banner_shown)
 
         ticket.reload()
-        with self.freeze_time(get_current_week_monday(hours=20)):
+        with self.freeze_time(add_to_date(monday, hours=20)):
             banner_shown = show_outside_hours_banner(ticket.name)["show"]
             self.assertFalse(banner_shown)
 
@@ -1218,15 +1214,15 @@ class TestHDTicket(FrappeTestCase):
             self.assertTrue(banner_shown)
 
     def test_ticket_outside_working_hours_currently_in_working_hour(self):
-        outside_working_hours = get_current_week_monday(hours=8)
-        with self.freeze_time(outside_working_hours):
+        monday = get_current_week_monday(hours=0)
+        with self.freeze_time(add_to_date(monday, hours=8)):
             ticket = make_ticket(priority="High")
             banner_shown = show_outside_hours_banner(ticket.name)["show"]
             self.assertTrue(ticket.raised_outside_working_hours)
             self.assertTrue(banner_shown)
 
         ticket.reload()
-        newtime = add_to_date(get_current_week_monday(hours=14), days=1)
+        newtime = add_to_date(monday, days=1, hours=14)
         with self.freeze_time(newtime):
             banner_shown = show_outside_hours_banner(ticket.name)["show"]
             self.assertFalse(banner_shown)
@@ -1250,31 +1246,31 @@ class TestHDTicket(FrappeTestCase):
             self.assertFalse(banner_shown)
 
     def test_if_banner_not_shown_after_next_working_day(self):
-        outside_working_hour_day_1 = get_current_week_monday(hours=20)
-        with self.freeze_time(outside_working_hour_day_1):
+        monday = get_current_week_monday(hours=0)
+        with self.freeze_time(add_to_date(monday, hours=20)):
             ticket = make_ticket(priority="low")
 
         ticket.reload()
-        next_working_day = add_to_date(get_current_week_monday(hours=20), days=1)
+        next_working_day = add_to_date(monday, days=1, hours=20)
         with self.freeze_time(next_working_day):
             banner_shown = show_outside_hours_banner(ticket.name)["show"]
             self.assertFalse(banner_shown)
 
     def test_ticket_outside_working_hours_next_day_holiday(self):
-        tuesday = add_to_date(get_current_week_monday(), days=1)
-        add_holiday(getdate(tuesday), "Test Holiday")
+        monday = get_current_week_monday(hours=0)
+        add_holiday(getdate(add_to_date(monday, days=1)), "Test Holiday")
         self.addCleanup(remove_holidays)
 
-        with self.freeze_time(get_current_week_monday(hours=20)):
+        with self.freeze_time(add_to_date(monday, hours=20)):
             ticket = make_ticket(priority="High")
             self.assertTrue(ticket.raised_outside_working_hours)
 
         ticket.reload()
-        with self.freeze_time(add_to_date(get_current_week_monday(hours=14), days=1)):
+        with self.freeze_time(add_to_date(monday, days=1, hours=14)):
             # Tuesday is a holiday, so the banner stays up
             self.assertTrue(show_outside_hours_banner(ticket.name)["show"])
 
-        with self.freeze_time(add_to_date(get_current_week_monday(hours=14), days=2)):
+        with self.freeze_time(add_to_date(monday, days=2, hours=14)):
             # Wednesday is the next working day
             self.assertFalse(show_outside_hours_banner(ticket.name)["show"])
 
@@ -2530,7 +2526,8 @@ class TestHDTicket(FrappeTestCase):
     def test_failed_by_response(self):
         # Urgent priority: response_by = T+30min
         # Agent replies at T+39min → 9 minutes late in business hours
-        date = get_current_week_monday(hours=10)
+        monday = get_current_week_monday(hours=0)
+        date = add_to_date(monday, hours=10)
         with self.freeze_time(date):
             ticket = make_ticket(priority="Urgent")
 
@@ -2551,7 +2548,7 @@ class TestHDTicket(FrappeTestCase):
         # now check failed by just 2 minutes after the end time
         # what is the end time of monday?
         # end_time = 6 PM on Monday
-        date2 = get_current_week_monday(hours=17)
+        date2 = add_to_date(monday, hours=17)
         with self.freeze_time(add_to_date(date2, minutes=55)):
             ticket2 = make_ticket(priority="Urgent")
 
@@ -2655,6 +2652,9 @@ class TestHDTicket(FrappeTestCase):
         ticket and attach the files to both the resulting communications and the
         tickets.
         """
+        self.addCleanup(
+            delete_files_added_since, set(frappe.get_all("File", pluck="name"))
+        )
         frappe.set_user(agent)
 
         file1 = upload_test_file("outlook.png")
@@ -2700,17 +2700,6 @@ class TestHDTicket(FrappeTestCase):
         # both files: 2 communications x 2 files and 2 tickets x 2 files.
         self.assertEqual(communication_attachments, 4)
         self.assertEqual(ticket_attachments, 4)
-
-        # delete all files
-        files = frappe.get_all(
-            "File",
-            filters={
-                "attached_to_doctype": ["in", ["Communication", "HD Ticket"]],
-            },
-            pluck="name",
-        )
-        for file in files:
-            frappe.delete_doc("File", file)
 
     def test_bulk_reply_writes_nothing_if_one_ticket_is_off_limits(self):
         """Everything is checked before anything is written, so a ticket the agent
@@ -2834,6 +2823,39 @@ class TestHDTicket(FrappeTestCase):
         self.assertFalse(ticket.response_by)
         self.assertFalse(ticket.resolution_by)
         self.assertFalse(ticket.service_level_agreement_creation)
+
+    def test_make_sla_updates_and_enables_an_existing_sla(self):
+        """A rerun on the same site finds the SLA an earlier run left disabled:
+        make_sla applies the requested fields to it and enables it again."""
+        make_priority(UNINCLUDED_PRIORITY)
+        condition = f"doc.priority == '{UNINCLUDED_PRIORITY}'"
+        sla = self.make_test_sla(
+            "Rerun SLA", "doc.priority == 'Low'", rank=10, priorities=["Low"]
+        )
+        frappe.db.set_value(SLA_DOCTYPE, sla.name, "enabled", 0)
+
+        self.make_test_sla(
+            "Rerun SLA", condition, rank=20, priorities=[UNINCLUDED_PRIORITY]
+        )
+
+        self.assertEqual(
+            frappe.db.get_value(
+                SLA_DOCTYPE,
+                sla.name,
+                ["enabled", "condition", "rank", "default_sla"],
+                as_dict=True,
+            ),
+            {"enabled": 1, "condition": condition, "rank": 20, "default_sla": 0},
+        )
+        self.assertEqual(
+            frappe.get_all(
+                "HD Service Level Priority",
+                filters={"parent": sla.name, "parenttype": SLA_DOCTYPE},
+                pluck="priority",
+            ),
+            [UNINCLUDED_PRIORITY],
+        )
+        self.assertEqual(make_ticket(priority=UNINCLUDED_PRIORITY).sla, sla.name)
 
     def test_ticket_without_default_sla(self):
         """With no Default SLA on the site, an unmatched ticket gets no SLA."""
