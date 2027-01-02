@@ -137,11 +137,18 @@ def make_sla(
     rank: int = 0,
     priorities: list[str] | None = None,
 ):
-    """Copy the seeded SLA. `priorities` replaces its priority rows, the
-    first becoming the default priority, each row slower than the one before."""
-    def_sla = frappe.get_doc("HD Service Level Agreement", DEFAULT_SLA)
-    sla_doc = frappe.copy_doc(def_sla)
-    sla_doc.service_level = sla_name
+    """Copy the seeded SLA, or update and re-enable `sla_name` when an earlier
+    run on the same site left it (possibly disabled). `priorities` replaces its
+    priority rows, the first becoming the default priority, each row slower
+    than the one before."""
+    doctype = "HD Service Level Agreement"
+    exists = frappe.db.exists(doctype, sla_name)
+    if exists:
+        sla_doc = frappe.get_doc(doctype, sla_name)
+    else:
+        sla_doc = frappe.copy_doc(frappe.get_doc(doctype, DEFAULT_SLA))
+        sla_doc.service_level = sla_name
+    sla_doc.enabled = 1
     sla_doc.condition = condition
     sla_doc.default_sla = 0
     sla_doc.rank = rank
@@ -157,7 +164,10 @@ def make_sla(
                     "resolution_time": 60 * 60 * 4 * (index + 1),
                 },
             )
-    sla_doc.insert(ignore_if_duplicate=True, ignore_permissions=True)
+    if exists:
+        sla_doc.save(ignore_permissions=True)
+    else:
+        sla_doc.insert(ignore_permissions=True)
     return sla_doc
 
 
