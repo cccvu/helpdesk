@@ -1,5 +1,6 @@
 import json
 from unittest import mock
+from uuid import uuid4
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -26,9 +27,10 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
 
     def setUp(self) -> None:
         # The patch commits each batch and a new ticket's notification mail
-        # commits too; hold every commit so tearDown's rollback undoes the test.
+        # commits too; hold every commit so the rollback cleanup undoes the test.
+        self.addCleanup(frappe.db.rollback)
         patcher = mock.patch.object(frappe.db, "commit")
-        patcher.start()
+        self.commit = patcher.start()
         self.addCleanup(patcher.stop)
         self.ticket = make_ticket(subject="patch test", description="<p>x</p>")
         self.mention = f"<p>{make_mention_html('a@b.c', 'Ann Lee')} hi</p>"
@@ -70,9 +72,6 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
             update_modified=False,
         )
         self.modified = frappe.db.get_value("HD Ticket", self.ticket.name, "modified")
-
-    def tearDown(self) -> None:
-        frappe.db.rollback()
 
     def run_patch(self):
         patch.execute()
@@ -303,3 +302,17 @@ class TestDropMarkupFromStoredHtml(FrappeTestCase):
             self.assertNotIn(
                 "data-value", frappe.db.get_value("HD Ticket", name, "description")
             )
+
+    def test_each_batch_commits_once(self) -> None:
+        needle = uuid4().hex
+        for number in range(3):
+            make_ticket(subject=f"batch {number}", description=f"<p>{needle}</p>")
+        size, patch.BATCH_SIZE = patch.BATCH_SIZE, 2
+        try:
+            self.commit.reset_mock()
+            patch.resanitize(
+                "HD Ticket", "description", lambda value: None, needles=(needle,)
+            )
+        finally:
+            patch.BATCH_SIZE = size
+        self.assertEqual(self.commit.call_count, 2)

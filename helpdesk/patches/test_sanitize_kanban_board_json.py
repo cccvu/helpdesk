@@ -15,6 +15,12 @@ class TestSanitizeKanbanBoardJson(FrappeTestCase):
     them, written straight to the database as an older release would have."""
 
     def setUp(self) -> None:
+        # The patch commits each batch; hold every commit so the rollback cleanup
+        # undoes the test, even one whose setUp fails.
+        self.addCleanup(frappe.db.rollback)
+        patcher = mock_patch.object(frappe.db, "commit")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.planted = frappe.get_doc(
             {
                 "doctype": "Kanban Board",
@@ -47,16 +53,8 @@ class TestSanitizeKanbanBoardJson(FrappeTestCase):
             "Kanban Board", self.planted.name, "modified"
         )
 
-    def tearDown(self) -> None:
-        frappe.db.rollback()
-
     def run_patch(self):
-        # The patch commits each batch; keep the test's transaction.
-        commit, frappe.db.commit = frappe.db.commit, lambda: None
-        try:
-            patch.execute()
-        finally:
-            frappe.db.commit = commit
+        patch.execute()
 
     def stored(self, name):
         return frappe.db.get_value("Kanban Board", name, ["fields", "filters"])
