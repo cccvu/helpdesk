@@ -2840,9 +2840,12 @@ class TestHDTicket(FrappeTestCase):
 
         self.assertEqual(
             frappe.db.get_value(
-                SLA_DOCTYPE, sla.name, ["enabled", "condition", "rank"], as_dict=True
+                SLA_DOCTYPE,
+                sla.name,
+                ["enabled", "condition", "rank", "default_sla"],
+                as_dict=True,
             ),
-            {"enabled": 1, "condition": condition, "rank": 20},
+            {"enabled": 1, "condition": condition, "rank": 20, "default_sla": 0},
         )
         self.assertEqual(
             frappe.get_all(

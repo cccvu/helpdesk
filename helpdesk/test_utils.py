@@ -137,10 +137,11 @@ def make_sla(
     rank: int = 0,
     priorities: list[str] | None = None,
 ):
-    """Copy the seeded SLA, or update and re-enable `sla_name` when an earlier
-    run on the same site left it (possibly disabled). `priorities` replaces its
-    priority rows, the first becoming the default priority, each row slower
-    than the one before."""
+    """Copy the seeded SLA, or update and re-enable an existing `sla_name` (an
+    earlier run on the same site leaves it disabled). An update sets only
+    enabled, condition, default_sla, rank and the given priorities; other fields
+    keep their values. `priorities` replaces the priority rows, the first
+    becoming the default priority, each row slower than the one before."""
     doctype = "HD Service Level Agreement"
     exists = frappe.db.exists(doctype, sla_name)
     if exists:
